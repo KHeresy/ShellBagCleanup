@@ -32,13 +32,42 @@
     </widget>
    </item>
    <item>
+    <layout class="QHBoxLayout" name="selectionLayout">
+     <item>
+      <widget class="QLabel" name="selectionLabel">
+       <property name="text">
+        <string>Selected: 0 (selection only; nothing is deleted)</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="clearSelectionButton">
+       <property name="text">
+        <string>Clear checked items</string>
+       </property>
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
     <widget class="QTreeWidget" name="nodesTreeWidget">
+     <property name="contextMenuPolicy">
+      <enum>Qt::CustomContextMenu</enum>
+     </property>
      <property name="sizePolicy">
       <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
        <horstretch>0</horstretch>
        <verstretch>3</verstretch>
       </sizepolicy>
      </property>
+     <column>
+      <property name="text">
+       <string>Select</string>
+      </property>
+     </column>
      <column>
       <property name="text">
        <string>BagMRU key</string>
