@@ -41,6 +41,16 @@
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="selectMissingButton">
+       <property name="text">
+        <string>Select missing folders</string>
+       </property>
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="clearSelectionButton">
        <property name="text">
         <string>Clear checked items</string>

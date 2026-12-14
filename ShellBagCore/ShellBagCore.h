@@ -39,6 +39,23 @@ namespace ShellBagCore
 		std::vector<Diagnostic> diagnostics;
 	};
 
+	enum class FolderProbeStatus
+	{
+		Exists,
+		Missing,
+		UnsupportedPath,
+		ReparsePoint,
+		NotDirectory,
+		Error
+	};
+
+	struct FolderProbeResult
+	{
+		FolderProbeStatus status;
+		std::uint32_t errorCode = 0;
+	};
+
+	FolderProbeResult probeFolder(const std::wstring& path);
 	bool isValidShellItemList(const std::vector<std::uint8_t>& data);
 
 	// Throws std::system_error if the registry cannot be read completely.

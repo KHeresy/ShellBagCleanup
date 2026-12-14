@@ -34,6 +34,14 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
 {
     ui->setupUi(this);
 
+    const auto updateDiagnosticsVisibility = [this]() {
+        const bool hasDiagnostics = !ui->diagnosticsTextEdit->toPlainText().isEmpty();
+        ui->diagnosticsLabel->setVisible(hasDiagnostics);
+        ui->diagnosticsTextEdit->setVisible(hasDiagnostics);
+    };
+    connect(ui->diagnosticsTextEdit, &QPlainTextEdit::textChanged, this, updateDiagnosticsVisibility);
+    updateDiagnosticsVisibility();
+
     auto *header = ui->nodesTreeWidget->header();
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(false);
@@ -46,10 +54,15 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
 
     const auto updateSelection = [this]() {
         int count = 0;
+        bool hasSelectableItems = false;
         for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+        {
+            hasSelectableItems |= ui->nodesTreeWidget->topLevelItem(i)->data(0, Qt::CheckStateRole).isValid();
             if (ui->nodesTreeWidget->topLevelItem(i)->checkState(0) == Qt::Checked) ++count;
+        }
         ui->selectionLabel->setText(tr("Selected: %1 (selection only; nothing is deleted)").arg(count));
         ui->clearSelectionButton->setEnabled(count != 0);
+        ui->selectMissingButton->setEnabled(hasSelectableItems);
     };
 
     connect(ui->nodesTreeWidget, &QTreeWidget::itemChanged, this,
@@ -69,6 +82,64 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         }
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
         updateSelection();
+    });
+
+    connect(ui->selectMissingButton, &QPushButton::clicked, this, [this, updateSelection]() {
+        int selected = 0, alreadySelected = 0, exists = 0, skipped = 0;
+        QStringList details;
+        const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
+        ui->nodesTreeWidget->setSortingEnabled(false);
+        setCursor(Qt::WaitCursor);
+        {
+            const QSignalBlocker blocker(ui->nodesTreeWidget);
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                if (!item->data(0, Qt::CheckStateRole).isValid()) continue;
+                const auto path = item->text(2);
+                QString reason;
+                if (path.isEmpty())
+                    reason = tr("Filesystem path unavailable");
+                else
+                {
+                    const auto result = ShellBagCore::probeFolder(path.toStdWString());
+                    switch (result.status)
+                    {
+                    case ShellBagCore::FolderProbeStatus::Exists:
+                        ++exists;
+                        continue;
+                    case ShellBagCore::FolderProbeStatus::Missing:
+                        if (item->checkState(0) == Qt::Checked) ++alreadySelected;
+                        else { item->setCheckState(0, Qt::Checked); ++selected; }
+                        continue;
+                    case ShellBagCore::FolderProbeStatus::UnsupportedPath:
+                        reason = tr("Unsupported path or non-fixed drive");
+                        break;
+                    case ShellBagCore::FolderProbeStatus::ReparsePoint:
+                        reason = tr("Reparse point in path");
+                        break;
+                    case ShellBagCore::FolderProbeStatus::NotDirectory:
+                        reason = tr("Path component is not a directory");
+                        break;
+                    case ShellBagCore::FolderProbeStatus::Error:
+                        reason = tr("Filesystem query failed (Windows error %1)").arg(result.errorCode);
+                        break;
+                    }
+                }
+                ++skipped;
+                details << tr("%1: %2%3").arg(item->text(1), reason,
+                    path.isEmpty() ? QString() : tr(" - %1").arg(path));
+            }
+        }
+        unsetCursor();
+        ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
+        updateSelection();
+        QMessageBox message(QMessageBox::Information, tr("Select missing folders"),
+            tr("Newly selected: %1\nAlready selected and missing: %2\nExisting folders: %3\nSkipped: %4\n\n"
+               "Existing selections were retained. No data was deleted. Results reflect the time of the check.")
+                .arg(selected).arg(alreadySelected).arg(exists).arg(skipped), QMessageBox::Ok, this);
+        if (!details.isEmpty()) message.setDetailedText(details.join(QLatin1Char('\n')));
+        message.exec();
     });
 
     connect(ui->nodesTreeWidget, &QTreeWidget::customContextMenuRequested, this,
@@ -171,6 +242,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             QMessageBox::critical(this, tr("Scan failed"), QString::fromLocal8Bit(error.what()));
         }
         ui->nodesTreeWidget->setSortingEnabled(true);
+        updateSelection();
         ui->scanButton->setEnabled(true);
     });
 }

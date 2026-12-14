@@ -1,5 +1,9 @@
 #include "..\ShellBagCore\ShellBagCore.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -18,6 +22,71 @@ namespace
 			++failures;
 		}
 	}
+
+	void checkProbe(const char* name, const std::wstring& path, ShellBagCore::FolderProbeStatus expected)
+	{
+		const auto result = ShellBagCore::probeFolder(path);
+		if (result.status != expected)
+		{
+			std::cerr << "FAIL: " << name << " (status " << static_cast<int>(result.status)
+				<< ", Windows error " << result.errorCode << ")\n";
+			++failures;
+		}
+	}
+
+	void testFolderProbe()
+	{
+		using Status = ShellBagCore::FolderProbeStatus;
+		checkProbe("empty path", L"", Status::UnsupportedPath);
+		checkProbe("network path", L"\\\\server\\share\\folder", Status::UnsupportedPath);
+		checkProbe("relative path", L"C:folder", Status::UnsupportedPath);
+		checkProbe("invalid path", L"C:\\missing\\bad?name", Status::UnsupportedPath);
+		checkProbe("reserved device", L"C:\\missing\\CON.txt", Status::UnsupportedPath);
+		checkProbe("dot path", L"C:\\missing\\..\\folder", Status::UnsupportedPath);
+
+		wchar_t temp[MAX_PATH]{};
+		wchar_t unique[MAX_PATH]{};
+		const auto length = GetTempPathW(MAX_PATH, temp);
+		if (length == 0 || length >= MAX_PATH || !GetTempFileNameW(temp, L"sbc", 0, unique))
+		{
+			std::cerr << "FAIL: create temporary test path: " << GetLastError() << '\n';
+			++failures;
+			return;
+		}
+		if (!DeleteFileW(unique) || !CreateDirectoryW(unique, nullptr))
+		{
+			std::cerr << "FAIL: create temporary test directory: " << GetLastError() << '\n';
+			++failures;
+			return;
+		}
+		const std::wstring root(unique);
+		const auto file = root + L"\\file";
+		const auto handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (handle == INVALID_HANDLE_VALUE)
+		{
+			std::cerr << "FAIL: create test file: " << GetLastError() << '\n';
+			++failures;
+		}
+		else
+		{
+			CloseHandle(handle);
+			checkProbe("existing directory", root, Status::Exists);
+			checkProbe("missing directory", root + L"\\missing", Status::Missing);
+			checkProbe("missing parent", root + L"\\missing\\child", Status::Missing);
+			checkProbe("file instead of directory", file, Status::NotDirectory);
+			checkProbe("file as parent", file + L"\\child", Status::NotDirectory);
+			const auto link = root + L"\\link";
+			if (CreateSymbolicLinkW(link.c_str(), (root + L"\\missing").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | 0x2))
+			{
+				checkProbe("dangling directory link", link, Status::ReparsePoint);
+				checkProbe("directory link parent", link + L"\\child", Status::ReparsePoint);
+				if (!RemoveDirectoryW(link.c_str())) { std::cerr << "FAIL: remove test link\n"; ++failures; }
+			}
+			else std::cout << "SKIP: symbolic link test (Windows error " << GetLastError() << ")\n";
+			if (!DeleteFileW(file.c_str())) { std::cerr << "FAIL: remove test file\n"; ++failures; }
+		}
+		if (!RemoveDirectoryW(root.c_str())) { std::cerr << "FAIL: remove test directory\n"; ++failures; }
+	}
 }
 
 int main(int argc, char* argv[])
@@ -32,6 +101,7 @@ int main(int argc, char* argv[])
 	checkItem("missing terminator", {3, 0, 42}, false);
 	checkItem("partial terminator", {3, 0, 42, 0}, false);
 	checkItem("extra data after terminator", {3, 0, 42, 0, 0, 5}, false);
+	testFolderProbe();
 
 	if (argc == 2 && std::string_view(argv[1]) == "--live")
 	{

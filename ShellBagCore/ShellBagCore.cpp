@@ -217,6 +217,76 @@ namespace ShellBagCore
 		}
 	}
 
+	FolderProbeResult probeFolder(const std::wstring& path)
+	{
+		const auto unsupported = FolderProbeResult{FolderProbeStatus::UnsupportedPath};
+		if (path.size() < 3 || !((path[0] >= L'A' && path[0] <= L'Z') ||
+			(path[0] >= L'a' && path[0] <= L'z')) || path[1] != L':' ||
+			(path[2] != L'\\' && path[2] != L'/') || path.find(L'\0') != std::wstring::npos)
+			return unsupported;
+
+		std::wstring normalized = path;
+		std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
+		while (normalized.size() > 3 && normalized.back() == L'\\') normalized.pop_back();
+		std::vector<std::wstring> components;
+		for (std::size_t start = 3; start < normalized.size();)
+		{
+			const auto end = normalized.find(L'\\', start);
+			const auto part = normalized.substr(start, end == std::wstring::npos ? end : end - start);
+			if (part.empty() || part == L"." || part == L".." || part.back() == L'.' || part.back() == L' ' ||
+				part.find_first_of(L"<>:\"|?*") != std::wstring::npos ||
+				std::any_of(part.begin(), part.end(), [](wchar_t c) { return c < 32; }))
+				return unsupported;
+			auto name = part.substr(0, part.find(L'.'));
+			std::transform(name.begin(), name.end(), name.begin(), [](wchar_t c) {
+				return c >= L'a' && c <= L'z' ? static_cast<wchar_t>(c - (L'a' - L'A')) : c;
+			});
+			if (name == L"CON" || name == L"PRN" || name == L"AUX" || name == L"NUL" || name == L"CONIN$" || name == L"CONOUT$" ||
+				(name.size() == 4 && (name.starts_with(L"COM") || name.starts_with(L"LPT")) &&
+					((name[3] >= L'1' && name[3] <= L'9') || name[3] == L'\u00b9' || name[3] == L'\u00b2' || name[3] == L'\u00b3')))
+				return unsupported;
+			components.push_back(part);
+			if (end == std::wstring::npos) break;
+			start = end + 1;
+		}
+
+		const auto root = normalized.substr(0, 3);
+		if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED) return unsupported;
+		wchar_t device[32768]{};
+		if (!QueryDosDeviceW(normalized.substr(0, 2).c_str(), device, static_cast<DWORD>(std::size(device))))
+			return {FolderProbeStatus::Error, GetLastError()};
+		if (std::wstring(device).rfind(L"\\Device\\HarddiskVolume", 0) != 0) return unsupported;
+		std::wstring current = L"\\\\?\\" + root;
+		for (std::size_t index = 0;; ++index)
+		{
+			const auto attributes = GetFileAttributesW(current.c_str());
+			if (attributes == INVALID_FILE_ATTRIBUTES)
+			{
+				const auto error = GetLastError();
+				return {index > 0 && error == ERROR_FILE_NOT_FOUND ? FolderProbeStatus::Missing : FolderProbeStatus::Error, error};
+			}
+			if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return {FolderProbeStatus::ReparsePoint};
+			if ((attributes & FILE_ATTRIBUTE_OFFLINE) != 0) return {FolderProbeStatus::Error, ERROR_FILE_OFFLINE};
+			if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return {FolderProbeStatus::NotDirectory};
+			if (index == components.size()) return {FolderProbeStatus::Exists};
+
+			const auto handle = CreateFileW(current.c_str(), FILE_LIST_DIRECTORY,
+				FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+				FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (handle == INVALID_HANDLE_VALUE) return {FolderProbeStatus::Error, GetLastError()};
+			BY_HANDLE_FILE_INFORMATION info{};
+			const auto valid = GetFileInformationByHandle(handle, &info);
+			const auto error = valid ? ERROR_SUCCESS : GetLastError();
+			CloseHandle(handle);
+			if (!valid) return {FolderProbeStatus::Error, error};
+			if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return {FolderProbeStatus::ReparsePoint};
+			if ((info.dwFileAttributes & FILE_ATTRIBUTE_OFFLINE) != 0) return {FolderProbeStatus::Error, ERROR_FILE_OFFLINE};
+			if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return {FolderProbeStatus::NotDirectory};
+			if (current.back() != L'\\') current += L'\\';
+			current += components[index];
+		}
+	}
+
 	bool isValidShellItemList(const std::vector<std::uint8_t>& data)
 	{
 		return validItemList(data);
