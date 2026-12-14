@@ -3,4 +3,5 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="ShellBagCleanup/ShellBagCleanup.vcxproj" Id="d0caf40f-9797-465e-9319-50f0376839bc" />
+  <Project Path="ShellBagCore/ShellBagCore.vcxproj" Id="f946c19d-a24e-4403-a62c-1f00ed03ae91" />
 </Solution>
