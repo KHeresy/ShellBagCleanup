@@ -15,7 +15,81 @@
   </property>
   <property name="windowTitle" >
    <string>ShellBagCleanup</string>
-  </property>$centralwidget$
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QPushButton" name="scanButton">
+     <property name="text">
+      <string>Scan registry (read-only)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="summaryLabel">
+     <property name="text">
+      <string>No scan has been performed.</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QTreeWidget" name="nodesTreeWidget">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+       <horstretch>0</horstretch>
+       <verstretch>3</verstretch>
+      </sizepolicy>
+     </property>
+     <column>
+      <property name="text">
+       <string>BagMRU key</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Folder path</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Shell display name</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Path status</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>NodeSlot</string>
+      </property>
+     </column>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="diagnosticsLabel">
+     <property name="text">
+      <string>Diagnostics</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="diagnosticsTextEdit">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+       <horstretch>0</horstretch>
+       <verstretch>1</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="readOnly">
+      <bool>true</bool>
+     </property>
+     <property name="placeholderText">
+      <string>Scan diagnostics</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
  </widget>
  <layoutDefault spacing="6" margin="11" />
  <pixmapfunction></pixmapfunction>

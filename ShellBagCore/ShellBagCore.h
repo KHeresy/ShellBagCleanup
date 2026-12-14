@@ -19,14 +19,17 @@ namespace ShellBagCore
 		std::wstring registryPath;
 		std::optional<std::uint32_t> slot;
 		std::optional<std::wstring> folderPath;
+		std::optional<std::wstring> shellDisplayName;
 		enum class PathStatus
 		{
 			Resolved,
-			ShellPathUnavailable,
+			NonFileSystem,
+			FileSystemPathUnavailable,
+			ShellInfoUnavailable,
 			InvalidItemList,
 			MissingItemData,
 			ParentUnresolved
-		} pathStatus = PathStatus::ShellPathUnavailable;
+		} pathStatus = PathStatus::ParentUnresolved;
 	};
 
 	struct ScanResult

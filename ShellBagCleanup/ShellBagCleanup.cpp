@@ -2,12 +2,9 @@
 #include "..\ShellBagCore\ShellBagCore.h"
 
 #include <QtWidgets/QHeaderView>
-#include <QtWidgets/QLabel>
 #include <QtWidgets/QMessageBox>
-#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTreeWidget>
-#include <QtWidgets/QVBoxLayout>
 
 #include <system_error>
 
@@ -17,33 +14,28 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
 {
     ui->setupUi(this);
 
-    auto *layout = new QVBoxLayout(this);
-    auto *scanButton = new QPushButton(tr("Scan registry (read-only)"), this);
-    auto *summary = new QLabel(tr("No scan has been performed."), this);
-    auto *nodes = new QTreeWidget(this);
-    nodes->setColumnCount(4);
-    nodes->setHeaderLabels({tr("BagMRU key"), tr("Folder path"), tr("Path status"), tr("NodeSlot")});
-    nodes->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    nodes->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    auto *diagnostics = new QPlainTextEdit(this);
-    diagnostics->setReadOnly(true);
-    diagnostics->setPlaceholderText(tr("Scan diagnostics"));
-    layout->addWidget(scanButton);
-    layout->addWidget(summary);
-    layout->addWidget(nodes, 3);
-    layout->addWidget(new QLabel(tr("Diagnostics"), this));
-    layout->addWidget(diagnostics, 1);
+    auto *header = ui->nodesTreeWidget->header();
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    header->setStretchLastSection(false);
+    ui->nodesTreeWidget->setColumnWidth(0, 130);
+    ui->nodesTreeWidget->setColumnWidth(1, 200);
+    ui->nodesTreeWidget->setColumnWidth(2, 150);
+    ui->nodesTreeWidget->setColumnWidth(3, 180);
+    ui->nodesTreeWidget->setColumnWidth(4, 70);
 
-    connect(scanButton, &QPushButton::clicked, this, [this, scanButton, summary, nodes, diagnostics]() {
-        scanButton->setEnabled(false);
-        nodes->clear();
-        diagnostics->clear();
+    connect(ui->scanButton, &QPushButton::clicked, this, [this]() {
+        ui->scanButton->setEnabled(false);
+        ui->nodesTreeWidget->setSortingEnabled(false);
+        ui->nodesTreeWidget->clear();
+        ui->diagnosticsTextEdit->clear();
         try
         {
             const auto result = ShellBagCore::scanCurrentUser();
             std::size_t resolvedPaths = 0;
+            std::size_t shellNames = 0;
             for (const auto &node : result.nodes)
             {
+                if (node.shellDisplayName) ++shellNames;
                 const auto slot = node.slot ? QString::number(*node.slot) : tr("None");
                 QString pathStatus;
                 switch (node.pathStatus)
@@ -52,8 +44,14 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     pathStatus = tr("Resolved");
                     ++resolvedPaths;
                     break;
-                case ShellBagCore::Node::PathStatus::ShellPathUnavailable:
-                    pathStatus = tr("Not a filesystem path or Shell conversion failed");
+                case ShellBagCore::Node::PathStatus::NonFileSystem:
+                    pathStatus = tr("Non-filesystem Shell item");
+                    break;
+                case ShellBagCore::Node::PathStatus::FileSystemPathUnavailable:
+                    pathStatus = tr("Filesystem item; path conversion failed");
+                    break;
+                case ShellBagCore::Node::PathStatus::ShellInfoUnavailable:
+                    pathStatus = tr("Shell details unavailable");
                     break;
                 case ShellBagCore::Node::PathStatus::InvalidItemList:
                     pathStatus = tr("Invalid Shell item list");
@@ -65,21 +63,23 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     pathStatus = tr("Parent PIDL unavailable");
                     break;
                 }
-                new QTreeWidgetItem(nodes, {QString::fromStdWString(node.registryPath),
-                    node.folderPath ? QString::fromStdWString(*node.folderPath) : QString(), pathStatus, slot});
+                new QTreeWidgetItem(ui->nodesTreeWidget, {QString::fromStdWString(node.registryPath),
+                    node.folderPath ? QString::fromStdWString(*node.folderPath) : QString(),
+                    node.shellDisplayName ? QString::fromStdWString(*node.shellDisplayName) : QString(), pathStatus, slot});
             }
             for (const auto &entry : result.diagnostics)
-                diagnostics->appendPlainText(QString::fromStdWString(entry.location) + ": " +
+                ui->diagnosticsTextEdit->appendPlainText(QString::fromStdWString(entry.location) + ": " +
                     QString::fromStdWString(entry.message));
-            summary->setText(tr("BagMRU nodes: %1; filesystem paths resolved: %2; numeric Bags: %3; diagnostics: %4.")
-                .arg(result.nodes.size()).arg(resolvedPaths).arg(result.bagCount).arg(result.diagnostics.size()));
+            ui->summaryLabel->setText(tr("BagMRU nodes: %1; filesystem paths resolved: %2; Shell names: %3; numeric Bags: %4; diagnostics: %5.")
+                .arg(result.nodes.size()).arg(resolvedPaths).arg(shellNames).arg(result.bagCount).arg(result.diagnostics.size()));
         }
         catch (const std::system_error &error)
         {
-            summary->setText(tr("Scan failed; no results are available."));
+            ui->summaryLabel->setText(tr("Scan failed; no results are available."));
             QMessageBox::critical(this, tr("Scan failed"), QString::fromLocal8Bit(error.what()));
         }
-        scanButton->setEnabled(true);
+        ui->nodesTreeWidget->setSortingEnabled(true);
+        ui->scanButton->setEnabled(true);
     });
 }
 

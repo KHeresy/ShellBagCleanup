@@ -44,6 +44,10 @@ int main(int argc, char* argv[])
 				++failures;
 			}
 			std::size_t resolvedPaths = 0;
+			std::size_t shellNames = 0;
+			std::size_t nonFileSystemItems = 0;
+			std::size_t fileSystemPathFailures = 0;
+			std::size_t shellInfoFailures = 0;
 			for (const auto& node : result.nodes)
 			{
 				const bool isResolved = node.pathStatus == ShellBagCore::Node::PathStatus::Resolved;
@@ -53,6 +57,21 @@ int main(int argc, char* argv[])
 					++failures;
 				}
 				if (isResolved) ++resolvedPaths;
+				if (node.shellDisplayName) ++shellNames;
+				switch (node.pathStatus)
+				{
+				case ShellBagCore::Node::PathStatus::NonFileSystem:
+					++nonFileSystemItems;
+					break;
+				case ShellBagCore::Node::PathStatus::FileSystemPathUnavailable:
+					++fileSystemPathFailures;
+					break;
+				case ShellBagCore::Node::PathStatus::ShellInfoUnavailable:
+					++shellInfoFailures;
+					break;
+				default:
+					break;
+				}
 			}
 			if (resolvedPaths == 0)
 			{
@@ -60,7 +79,9 @@ int main(int argc, char* argv[])
 				++failures;
 			}
 			std::cout << "Live scan: " << result.nodes.size() << " nodes, " << result.bagCount
-				<< " numeric Bags, " << resolvedPaths << " filesystem paths, "
+				<< " numeric Bags, " << resolvedPaths << " filesystem paths, " << shellNames << " Shell names, "
+				<< nonFileSystemItems << " non-filesystem items, " << fileSystemPathFailures
+				<< " filesystem path conversion failures, " << shellInfoFailures << " Shell detail failures, "
 				<< result.diagnostics.size() << " diagnostics\n";
 		}
 		catch (const std::exception& e)

@@ -2,7 +2,7 @@
 
 ShellBagCleanup 是一個規劃中的 Windows 檔案總管檢視設定清理工具。目標是只清掉過時或指定範圍的設定（例如檢視模式、排序方式），保留其他資料夾的設定。**不會刪除磁碟上的檔案或資料夾。**
 
-**目前狀態：** 已建立唯讀掃描初版。`ShellBagCore` 可列舉 `BagMRU` 節點與數字 `Bags`，檢查 `NodeSlot`、`MRUListEx`、父子項目與 Shell Item 的基本二進位結構；沿 BagMRU 樹合成 PIDL，並嘗試解析檔案系統路徑。GUI 顯示登錄節點、解析到的路徑、路徑狀態、slot 與診斷。掃描目前同步執行，可能暫時凍結介面；不保證與同時運作的 Explorer 取得一致快照，異常需要重新掃描確認。
+**目前狀態：** 已建立唯讀掃描初版。`ShellBagCore` 可列舉 `BagMRU` 節點與數字 `Bags`，檢查 `NodeSlot`、`MRUListEx`、父子項目與 Shell Item 的基本二進位結構；沿 BagMRU 樹合成 PIDL，並嘗試解析檔案系統路徑及取得 Shell 顯示名稱。GUI 分開顯示路徑與 Shell 顯示名稱；對有可用 PIDL 的項目都會嘗試查詢 Shell name，因此同一筆資料可以同時有路徑和 Shell name。無法建立 PIDL 的節點無法查詢名稱；Shell API 查詢失敗或回傳空名稱時，名稱欄會留白。狀態欄另以 `SFGAO_FILESYSTEM` 區分虛擬項目、檔案系統路徑轉換失敗及 Shell 資訊也無法取得。掃描目前同步執行，可能暫時凍結介面；不保證與同時運作的 Explorer 取得一致快照，異常需要重新掃描確認。
 
 **尚未實作：** 清理條件預覽、備份、還原及任何登錄寫入。無法轉成檔案系統路徑的項目會保留為無法解析狀態，不會被當成不存在；掃描診斷僅供檢視，不代表可以安全刪除。路徑解析尚須以不同 Windows Shell 項目及獨立測試帳戶完整驗收。
 
@@ -38,7 +38,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\She
 - `BagMRU` 是樹狀結構。父層的數字 `REG_BINARY` 值包含子項的 Shell Item 資料，`MRUListEx` 保存子項的使用順序。數字值的名稱不是資料夾名稱，也不是 `Bags` 的編號。
 - 節點上的 `NodeSlot` 連到 `Bags\<編號>`，後者保存檢視設定。不是每個節點都有 slot；反向索引必須涵蓋所有可讀節點，而不只是符合清理條件的節點。
 - `BagMRU` 根層可見 `NodeSlots`。在確認其配置和釋放規則前，不猜測內容或改寫它。能刪除一個登錄項目，不代表 Explorer 已能重用該名額。
-- Windows 有公開的 [Shell PIDL](https://learn.microsoft.com/windows/win32/shell/namespace-intro#identifying-namespace-objects)、[ILCombine](https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-ilcombine) 和[路徑轉換 API](https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shgetpathfromidlistex)，但不等於 `Bags`／`BagMRU` 有穩定的公開寫入契約。核心以 Desktop PIDL 為起點，按父子數字項目的 Shell Item 資料合併 PIDL；Shell API 無法轉換的虛擬命名空間項目會標記為不可解析，而非判定為不存在。可參考 [Plaso 的唯讀解析器](https://github.com/log2timeline/plaso/blob/main/plaso/parsers/winreg_plugins/bagmru.py)理解樹與 MRU 索引，不將其當作寫入規格。
+- Windows 有公開的 [Shell PIDL](https://learn.microsoft.com/windows/win32/shell/namespace-intro#identifying-namespace-objects)、[ILCombine](https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-ilcombine)、[路徑轉換 API](https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shgetpathfromidlistex) 和 [SHGetFileInfo](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shgetfileinfow)，但不等於 `Bags`／`BagMRU` 有穩定的公開寫入契約。核心以 Desktop PIDL 為起點合併 PIDL，並分別嘗試取得檔案系統路徑和 Shell 顯示名稱；沒有可用 PIDL 或 Shell API 查詢失敗時，名稱可能留白。若 Shell 屬性查詢失敗，仍不能推論該項目不存在或屬於虛擬項目。可參考 [Plaso 的唯讀解析器](https://github.com/log2timeline/plaso/blob/main/plaso/parsers/winreg_plugins/bagmru.py)理解樹與 MRU 索引，不將其當作寫入規格。
 
 ## 備份與還原策略
 

@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <ShlObj.h>
+#include <Shellapi.h>
 
 #include <algorithm>
 #include <cstring>
@@ -34,6 +35,25 @@ namespace ShellBagCore
 		};
 
 		using Pidl = std::unique_ptr<std::remove_pointer_t<PIDLIST_ABSOLUTE>, PidlDeleter>;
+
+		class ComApartment
+		{
+		public:
+			ComApartment()
+			{
+				const auto status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+				if (status == RPC_E_CHANGED_MODE) return;
+				if (FAILED(status))
+					throw std::system_error(static_cast<int>(HRESULT_CODE(status)), std::system_category(),
+						"CoInitializeEx");
+				initialized_ = true;
+			}
+			~ComApartment() { if (initialized_) CoUninitialize(); }
+			ComApartment(const ComApartment&) = delete;
+			ComApartment& operator=(const ComApartment&) = delete;
+		private:
+			bool initialized_ = false;
+		};
 
 		class Key
 		{
@@ -165,6 +185,14 @@ namespace ShellBagCore
 				return;
 			}
 
+			SHFILEINFOW shellInfo{};
+			shellInfo.dwAttributes = SFGAO_FILESYSTEM;
+			const auto infoResult = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pending.absolutePidl.get()), 0,
+				&shellInfo, sizeof(shellInfo), SHGFI_PIDL | SHGFI_ATTRIBUTES | SHGFI_ATTR_SPECIFIED |
+				SHGFI_DISPLAYNAME);
+			if (infoResult != 0 && shellInfo.szDisplayName[0] != L'\0')
+				node.shellDisplayName.emplace(shellInfo.szDisplayName);
+
 			std::vector<wchar_t> path(32768, L'\0');
 			if (SHGetPathFromIDListEx(pending.absolutePidl.get(), path.data(),
 				static_cast<DWORD>(path.size()), GPFIDL_DEFAULT))
@@ -177,7 +205,15 @@ namespace ShellBagCore
 					return;
 				}
 			}
-			node.pathStatus = Node::PathStatus::ShellPathUnavailable;
+
+			if (infoResult == 0)
+			{
+				node.pathStatus = Node::PathStatus::ShellInfoUnavailable;
+				return;
+			}
+			node.pathStatus = (shellInfo.dwAttributes & SFGAO_FILESYSTEM) != 0
+				? Node::PathStatus::FileSystemPathUnavailable
+				: Node::PathStatus::NonFileSystem;
 		}
 	}
 
@@ -189,6 +225,7 @@ namespace ShellBagCore
 	ScanResult scanCurrentUser()
 	{
 		ScanResult result;
+		ComApartment comApartment;
 		const std::wstring root = std::wstring(shellPath) + L"BagMRU";
 		PIDLIST_ABSOLUTE desktop = nullptr;
 		const auto desktopStatus = SHGetSpecialFolderLocation(nullptr, CSIDL_DESKTOP, &desktop);
