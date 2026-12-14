@@ -5,13 +5,16 @@
 #include <Windows.h>
 #include <ShlObj.h>
 #include <Shellapi.h>
+#include <KtmW32.h>
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -19,6 +22,7 @@
 #pragma comment(lib, "Advapi32.lib")
 #pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "Shell32.lib")
+#pragma comment(lib, "KtmW32.lib")
 
 namespace ShellBagCore
 {
@@ -97,6 +101,7 @@ namespace ShellBagCore
 		{
 			DWORD type;
 			std::vector<std::uint8_t> data;
+			bool operator==(const Value&) const = default;
 		};
 
 		std::optional<Value> readValue(HKEY key, const std::wstring& name)
@@ -142,6 +147,159 @@ namespace ShellBagCore
 				(static_cast<std::uint32_t>(bytes[1]) << 8) |
 				(static_cast<std::uint32_t>(bytes[2]) << 16) |
 				(static_cast<std::uint32_t>(bytes[3]) << 24);
+		}
+
+		constexpr std::uint8_t snapshotMagic[] = {'S', 'B', 'C', 'S', 'N', 'A', 'P', 1};
+		constexpr std::size_t maxSnapshotArchiveSize = 512ULL * 1024 * 1024;
+		constexpr std::uint32_t maxSnapshotEntryCount = 1000000;
+
+		void appendU32(std::vector<std::uint8_t>& bytes, std::uint32_t value)
+		{
+			for (unsigned shift = 0; shift < 32; shift += 8)
+				bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+		}
+
+		void appendString(std::vector<std::uint8_t>& bytes, const std::wstring& text)
+		{
+			static_assert(sizeof(wchar_t) == 2);
+			if (text.size() > 32767) throw std::length_error("Snapshot string is too long");
+			if (bytes.size() > maxSnapshotArchiveSize || maxSnapshotArchiveSize - bytes.size() < 4 ||
+				text.size() > (maxSnapshotArchiveSize - bytes.size() - 4) / 2)
+				throw std::length_error("Snapshot archive exceeds the size limit");
+			appendU32(bytes, static_cast<std::uint32_t>(text.size()));
+			for (const auto character : text)
+			{
+				const auto codeUnit = static_cast<std::uint16_t>(character);
+				bytes.push_back(static_cast<std::uint8_t>(codeUnit));
+				bytes.push_back(static_cast<std::uint8_t>(codeUnit >> 8));
+			}
+		}
+
+		std::vector<std::uint8_t> encodeSnapshot(const RegistrySnapshot& snapshot)
+		{
+			if (snapshot.keys.size() > maxSnapshotEntryCount)
+				throw std::length_error("Snapshot has too many keys");
+			std::vector<std::uint8_t> bytes(std::begin(snapshotMagic), std::end(snapshotMagic));
+			appendU32(bytes, static_cast<std::uint32_t>(snapshot.keys.size()));
+			const auto checkSize = [&] {
+				if (bytes.size() > maxSnapshotArchiveSize)
+					throw std::length_error("Snapshot archive exceeds the size limit");
+			};
+			for (const auto& [path, key] : snapshot.keys)
+			{
+				appendString(bytes, path);
+				checkSize();
+				if (key.children.size() > maxSnapshotEntryCount || key.values.size() > maxSnapshotEntryCount)
+					throw std::length_error("Snapshot key has too many entries");
+				appendU32(bytes, static_cast<std::uint32_t>(key.children.size()));
+				for (const auto& child : key.children)
+				{
+					appendString(bytes, child);
+					checkSize();
+				}
+				appendU32(bytes, static_cast<std::uint32_t>(key.values.size()));
+				for (const auto& [name, value] : key.values)
+				{
+					if (value.data.size() > (std::numeric_limits<std::uint32_t>::max)())
+						throw std::length_error("Snapshot value exceeds the size limit");
+					appendString(bytes, name);
+					checkSize();
+					if (bytes.size() > maxSnapshotArchiveSize - 8 ||
+						value.data.size() > maxSnapshotArchiveSize - bytes.size() - 8)
+						throw std::length_error("Snapshot archive exceeds the size limit");
+					appendU32(bytes, value.type);
+					appendU32(bytes, static_cast<std::uint32_t>(value.data.size()));
+					bytes.insert(bytes.end(), value.data.begin(), value.data.end());
+					checkSize();
+				}
+			}
+			checkSize();
+			return bytes;
+		}
+
+		class SnapshotReader
+		{
+		public:
+			explicit SnapshotReader(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
+			std::uint32_t u32()
+			{
+				if (bytes_.size() - offset_ < 4) throw std::invalid_argument("Truncated snapshot archive");
+				const auto value = dword(bytes_.data() + offset_);
+				offset_ += 4;
+				return value;
+			}
+			std::wstring string()
+			{
+				static_assert(sizeof(wchar_t) == 2);
+				const auto length = u32();
+				if (length > 32767 || static_cast<std::size_t>(length) > (bytes_.size() - offset_) / 2)
+					throw std::invalid_argument("Invalid snapshot string length");
+				std::wstring result;
+				result.reserve(length);
+				for (std::uint32_t index = 0; index < length; ++index)
+				{
+					const auto codeUnit = static_cast<std::uint16_t>(bytes_[offset_]) |
+						(static_cast<std::uint16_t>(bytes_[offset_ + 1]) << 8);
+					result.push_back(static_cast<wchar_t>(codeUnit));
+					offset_ += 2;
+				}
+				return result;
+			}
+			std::vector<std::uint8_t> data()
+			{
+				const auto length = u32();
+				if (static_cast<std::size_t>(length) > bytes_.size() - offset_)
+					throw std::invalid_argument("Invalid snapshot value length");
+				std::vector<std::uint8_t> result(bytes_.begin() + offset_, bytes_.begin() + offset_ + length);
+				offset_ += length;
+				return result;
+			}
+			bool atEnd() const { return offset_ == bytes_.size(); }
+			void skip(std::size_t length)
+			{
+				if (length > bytes_.size() - offset_) throw std::invalid_argument("Truncated snapshot archive");
+				offset_ += length;
+			}
+		private:
+			const std::vector<std::uint8_t>& bytes_;
+			std::size_t offset_ = 0;
+		};
+
+		RegistrySnapshot decodeSnapshot(const std::vector<std::uint8_t>& bytes)
+		{
+			if (bytes.size() < sizeof(snapshotMagic) + 4 || bytes.size() > maxSnapshotArchiveSize ||
+				!std::equal(std::begin(snapshotMagic), std::end(snapshotMagic), bytes.begin()))
+				throw std::invalid_argument("Invalid snapshot archive header or size");
+			SnapshotReader reader(bytes);
+			reader.skip(sizeof(snapshotMagic));
+			RegistrySnapshot snapshot;
+			const auto keyCount = reader.u32();
+			if (keyCount > maxSnapshotEntryCount) throw std::invalid_argument("Snapshot archive has too many keys");
+			for (std::uint32_t keyIndex = 0; keyIndex < keyCount; ++keyIndex)
+			{
+				const auto path = reader.string();
+				RegistryKeySnapshot key;
+				const auto childCount = reader.u32();
+				if (childCount > maxSnapshotEntryCount)
+					throw std::invalid_argument("Snapshot archive has too many child keys");
+				for (std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex)
+					if (!key.children.insert(reader.string()).second)
+						throw std::invalid_argument("Duplicate child in snapshot archive");
+				const auto valueCount = reader.u32();
+				if (valueCount > maxSnapshotEntryCount)
+					throw std::invalid_argument("Snapshot archive has too many values");
+				for (std::uint32_t valueIndex = 0; valueIndex < valueCount; ++valueIndex)
+				{
+					auto name = reader.string();
+					const auto type = reader.u32();
+					if (!key.values.emplace(std::move(name), RegistryValueSnapshot{type, reader.data()}).second)
+						throw std::invalid_argument("Duplicate value in snapshot archive");
+				}
+				if (!snapshot.keys.emplace(path, std::move(key)).second)
+					throw std::invalid_argument("Duplicate key in snapshot archive");
+			}
+			if (!reader.atEnd()) throw std::invalid_argument("Snapshot archive has trailing data");
+			return snapshot;
 		}
 
 		bool validItemList(const std::vector<std::uint8_t>& data)
@@ -214,6 +372,66 @@ namespace ShellBagCore
 			node.pathStatus = (shellInfo.dwAttributes & SFGAO_FILESYSTEM) != 0
 				? Node::PathStatus::FileSystemPathUnavailable
 				: Node::PathStatus::NonFileSystem;
+		}
+	}
+
+	void exportCurrentUserBackup(const std::wstring& directory)
+	{
+		if (directory.empty() || directory.find(L'"') != std::wstring::npos ||
+			directory.find(L'\0') != std::wstring::npos)
+			throw std::invalid_argument("Invalid backup directory");
+		if (!CreateDirectoryW(directory.c_str(), nullptr))
+			throw std::system_error(GetLastError(), std::system_category(), "Create backup directory");
+
+		wchar_t systemDirectory[MAX_PATH]{};
+		const auto length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+		if (length == 0)
+			throw std::system_error(GetLastError(), std::system_category(), "Get system directory");
+		if (length >= MAX_PATH)
+			throw std::runtime_error("System directory path is too long");
+		const std::wstring executable = std::wstring(systemDirectory) + L"\\reg.exe";
+		for (const auto* name : {L"BagMRU", L"Bags"})
+		{
+			const std::wstring file = directory + L"\\" + name + L".reg";
+			const std::wstring key = L"HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\" + std::wstring(name);
+			std::wstring command = L"\"" + executable + L"\" export \"" + key + L"\" \"" + file + L"\" /y";
+			STARTUPINFOW startup{};
+			startup.cb = sizeof(startup);
+			PROCESS_INFORMATION process{};
+			if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+				CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+				throw std::system_error(GetLastError(), std::system_category(), "Start reg export");
+			CloseHandle(process.hThread);
+			const auto waitResult = WaitForSingleObject(process.hProcess, INFINITE);
+			const auto waitError = waitResult == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
+			DWORD exitCode = 0;
+			const auto gotExitCode = waitResult == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &exitCode);
+			const auto exitError = waitResult == WAIT_OBJECT_0 && !gotExitCode ? GetLastError() : ERROR_SUCCESS;
+			CloseHandle(process.hProcess);
+			if (waitResult != WAIT_OBJECT_0)
+				throw std::system_error(waitError, std::system_category(), "Wait for reg export");
+			if (!gotExitCode)
+				throw std::system_error(exitError, std::system_category(), "Get reg export exit code");
+			if (exitCode != 0)
+				throw std::runtime_error(std::string(name == std::wstring(L"BagMRU") ? "BagMRU" : "Bags") +
+					" reg export failed with exit code " + std::to_string(exitCode));
+
+			const auto handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+				OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (handle == INVALID_HANDLE_VALUE)
+				throw std::system_error(GetLastError(), std::system_category(), "Open exported backup");
+			LARGE_INTEGER size{};
+			const auto gotSize = GetFileSizeEx(handle, &size);
+			const auto sizeError = gotSize ? ERROR_SUCCESS : GetLastError();
+			char firstByte = 0;
+			DWORD bytesRead = 0;
+			const auto readOk = gotSize && size.QuadPart > 0 && ReadFile(handle, &firstByte, 1, &bytesRead, nullptr);
+			const auto readError = gotSize && size.QuadPart > 0 && !readOk ? GetLastError() : ERROR_SUCCESS;
+			CloseHandle(handle);
+			if (!gotSize) throw std::system_error(sizeError, std::system_category(), "Check exported backup size");
+			if (size.QuadPart == 0) throw std::runtime_error("Exported backup is empty");
+			if (!readOk) throw std::system_error(readError, std::system_category(), "Read exported backup");
+			if (bytesRead != 1) throw std::runtime_error("Could not read exported backup");
 		}
 	}
 
@@ -290,6 +508,774 @@ namespace ShellBagCore
 	bool isValidShellItemList(const std::vector<std::uint8_t>& data)
 	{
 		return validItemList(data);
+	}
+
+	std::vector<std::uint8_t> rewriteMruForRemoval(bool mruIsBinary,
+		const std::vector<std::uint8_t>& mru, const std::vector<RawNumericEntry>& entries,
+		const std::vector<std::wstring>& childNames, const std::vector<std::wstring>& removedNames)
+	{
+		const auto identifier = [](const std::wstring& name) {
+			const auto id = number(name);
+			if (!id || *id == 0xffffffffU || name != std::to_wstring(*id))
+				throw std::invalid_argument("Noncanonical or invalid child identifier");
+			return *id;
+		};
+		std::set<std::uint32_t> values, children, removed;
+		for (const auto& entry : entries)
+		{
+			const auto id = identifier(entry.name);
+			if (!values.insert(id).second || !entry.isBinary || !validItemList(entry.data))
+				throw std::invalid_argument("Invalid or duplicate numeric value");
+		}
+		for (const auto& name : childNames)
+			if (!children.insert(identifier(name)).second)
+				throw std::invalid_argument("Duplicate child key");
+		if (values != children)
+			throw std::invalid_argument("Numeric values and child keys differ");
+		for (const auto& name : removedNames)
+		{
+			const auto id = identifier(name);
+			if (!children.contains(id) || !removed.insert(id).second)
+				throw std::invalid_argument("Unknown or duplicate removal");
+		}
+		if (!mruIsBinary || mru.size() < 4 || mru.size() % 4 != 0)
+			throw std::invalid_argument("Invalid MRUListEx type or length");
+		std::set<std::uint32_t> order;
+		std::vector<std::uint8_t> result;
+		for (std::size_t offset = 0; offset < mru.size(); offset += 4)
+		{
+			const auto id = dword(mru.data() + offset);
+			if (id == 0xffffffffU)
+			{
+				if (offset + 4 != mru.size() || order != values)
+					throw std::invalid_argument("Invalid MRUListEx terminator or membership");
+				result.insert(result.end(), mru.begin() + offset, mru.end());
+				return result;
+			}
+			if (!values.contains(id) || !order.insert(id).second)
+				throw std::invalid_argument("Invalid or duplicate MRUListEx identifier");
+			if (!removed.contains(id))
+				result.insert(result.end(), mru.begin() + offset, mru.begin() + offset + 4);
+		}
+		throw std::invalid_argument("MRUListEx has no terminator");
+	}
+
+	namespace
+	{
+		bool isPathWithin(const std::wstring& path, const std::wstring& ancestor)
+		{
+			return path == ancestor || (path.size() > ancestor.size() &&
+				path.compare(0, ancestor.size(), ancestor) == 0 && path[ancestor.size()] == L'\\');
+		}
+
+		std::pair<std::wstring, std::wstring> splitRegistryPath(const std::wstring& path)
+		{
+			const auto separator = path.rfind(L'\\');
+			if (separator == std::wstring::npos) return {L"", path};
+			return {path.substr(0, separator), path.substr(separator + 1)};
+		}
+
+		std::uint32_t canonicalIdentifier(const std::wstring& text)
+		{
+			const auto id = number(text);
+			if (!id || *id == 0xffffffffU || text != std::to_wstring(*id))
+				throw std::invalid_argument("Noncanonical ShellBag identifier");
+			return *id;
+		}
+
+		struct ValidatedSnapshot
+		{
+			std::map<std::uint32_t, std::set<std::wstring>> slotReferences;
+			std::set<std::uint32_t> bagSlots;
+		};
+
+		ValidatedSnapshot validateRemovalSnapshot(const RegistrySnapshot& snapshot)
+		{
+			if (!snapshot.keys.contains(L"BagMRU") || !snapshot.keys.contains(L"Bags"))
+				throw std::invalid_argument("Snapshot is missing a ShellBag root");
+
+			for (const auto& [path, key] : snapshot.keys)
+			{
+				const bool inBagMru = isPathWithin(path, L"BagMRU");
+				const bool inBags = isPathWithin(path, L"Bags");
+				if (!inBagMru && !inBags)
+					throw std::invalid_argument("Snapshot contains a key outside the ShellBag roots");
+				if (path != L"BagMRU" && path != L"Bags")
+				{
+					const auto [parentPath, childName] = splitRegistryPath(path);
+					const auto parent = snapshot.keys.find(parentPath);
+					if (parent == snapshot.keys.end() || !parent->second.children.contains(childName))
+						throw std::invalid_argument("Snapshot key hierarchy is inconsistent");
+				}
+				for (const auto& child : key.children)
+					if (!snapshot.keys.contains(path + L"\\" + child))
+						throw std::invalid_argument("Snapshot is missing an enumerated child key");
+			}
+
+			ValidatedSnapshot validated;
+			for (const auto& child : snapshot.keys.at(L"Bags").children)
+			{
+				if (const auto id = number(child))
+				{
+					if (*id == 0xffffffffU || child != std::to_wstring(*id))
+						throw std::invalid_argument("Noncanonical Bags slot name");
+					validated.bagSlots.insert(*id);
+				}
+			}
+
+			for (const auto& [path, key] : snapshot.keys)
+			{
+				if (!isPathWithin(path, L"BagMRU")) continue;
+				std::set<std::uint32_t> childIds;
+				for (const auto& child : key.children)
+					if (!childIds.insert(canonicalIdentifier(child)).second)
+						throw std::invalid_argument("Duplicate BagMRU child identifier");
+
+				std::vector<RawNumericEntry> entries;
+				std::set<std::uint32_t> entryIds;
+				for (const auto& [name, value] : key.values)
+				{
+					if (name == L"NodeSlot")
+					{
+						if (value.type != REG_DWORD || value.data.size() != sizeof(std::uint32_t))
+							throw std::invalid_argument("Invalid NodeSlot value");
+						validated.slotReferences[dword(value.data.data())].insert(path);
+					}
+					else if (name == L"MRUListEx" || (path == L"BagMRU" && name == L"NodeSlots"))
+						continue;
+					else
+					{
+						const auto id = canonicalIdentifier(name);
+						if (!entryIds.insert(id).second)
+							throw std::invalid_argument("Duplicate BagMRU numeric value");
+						entries.push_back({name, value.type == REG_BINARY, value.data});
+					}
+				}
+				if (entryIds != childIds)
+					throw std::invalid_argument("BagMRU numeric values and child keys differ");
+
+				const auto mru = key.values.find(L"MRUListEx");
+				if (mru == key.values.end())
+				{
+					if (!childIds.empty()) throw std::invalid_argument("BagMRU key is missing MRUListEx");
+				}
+				else
+				{
+					const std::vector<std::wstring> childNames(key.children.begin(), key.children.end());
+					rewriteMruForRemoval(mru->second.type == REG_BINARY, mru->second.data,
+						entries, childNames, {});
+				}
+			}
+
+			for (const auto& [slot, references] : validated.slotReferences)
+				if (!validated.bagSlots.contains(slot))
+					throw std::invalid_argument("NodeSlot references a missing Bags key");
+			if (validated.bagSlots.size() != validated.slotReferences.size())
+				throw std::invalid_argument("Bags contains an unreferenced slot");
+			for (const auto slot : validated.bagSlots)
+				if (!validated.slotReferences.contains(slot))
+					throw std::invalid_argument("Bags contains an unreferenced slot");
+			return validated;
+		}
+	}
+
+	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
+		const std::vector<std::wstring>& selectedPaths)
+	{
+		const auto validated = validateRemovalSnapshot(snapshot);
+		std::set<std::wstring> selected;
+		for (const auto& path : selectedPaths)
+			if (path == L"BagMRU" || !isPathWithin(path, L"BagMRU") ||
+				!snapshot.keys.contains(path) || !selected.insert(path).second)
+				throw std::invalid_argument("Invalid or duplicate selected BagMRU path");
+		if (selected.empty()) throw std::invalid_argument("Empty removal selection");
+		for (const auto& path : selected)
+			for (const auto& [candidate, key] : snapshot.keys)
+				if (candidate != path && isPathWithin(candidate, path) && !selected.contains(candidate))
+					throw std::invalid_argument("Selected node has unselected descendants");
+
+		RemovalPlan plan{snapshot, snapshot, {}, {}};
+		plan.removedNodePaths.assign(selected.begin(), selected.end());
+		std::map<std::wstring, std::vector<std::wstring>> boundaryChildren;
+		for (const auto& path : selected)
+		{
+			const auto [parent, child] = splitRegistryPath(path);
+			if (!selected.contains(parent)) boundaryChildren[parent].push_back(child);
+		}
+
+		for (const auto& [parentPath, removedNames] : boundaryChildren)
+		{
+			auto& parent = plan.after.keys.at(parentPath);
+			auto& mru = parent.values.at(L"MRUListEx");
+			std::vector<RawNumericEntry> entries;
+			for (const auto& [name, value] : parent.values)
+				if (name != L"NodeSlot" && name != L"MRUListEx" && name != L"NodeSlots")
+					entries.push_back({name, value.type == REG_BINARY, value.data});
+			const std::vector<std::wstring> childNames(parent.children.begin(), parent.children.end());
+			mru.data = rewriteMruForRemoval(mru.type == REG_BINARY, mru.data,
+				entries, childNames, removedNames);
+			for (const auto& child : removedNames)
+			{
+				parent.children.erase(child);
+				parent.values.erase(child);
+			}
+		}
+
+		for (auto it = plan.after.keys.begin(); it != plan.after.keys.end();)
+		{
+			const bool remove = std::any_of(selected.begin(), selected.end(), [&](const auto& path) {
+				return isPathWithin(it->first, path);
+			});
+			if (remove) it = plan.after.keys.erase(it);
+			else ++it;
+		}
+
+		for (const auto& [slot, references] : validated.slotReferences)
+		{
+			if (!std::all_of(references.begin(), references.end(), [&](const auto& path) {
+				return selected.contains(path);
+			})) continue;
+			const auto slotPath = L"Bags\\" + std::to_wstring(slot);
+			for (auto it = plan.after.keys.begin(); it != plan.after.keys.end();)
+			{
+				if (isPathWithin(it->first, slotPath)) it = plan.after.keys.erase(it);
+				else ++it;
+			}
+			plan.after.keys.at(L"Bags").children.erase(std::to_wstring(slot));
+			plan.removedBagSlots.push_back(slot);
+		}
+		return plan;
+	}
+
+	namespace
+	{
+		struct SyntheticKeyState
+		{
+			std::set<std::wstring> children;
+			std::map<std::wstring, Value> values;
+			bool operator==(const SyntheticKeyState&) const = default;
+		};
+
+		std::pair<std::wstring, std::wstring> splitSyntheticPath(const std::wstring& path)
+		{
+			const auto pos = path.rfind(L'\\');
+			if (pos == std::wstring::npos) return {L"", path};
+			return {path.substr(0, pos), path.substr(pos + 1)};
+		}
+
+		std::vector<std::uint8_t> syntheticDword(std::uint32_t value)
+		{
+			return {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
+				static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};
+		}
+
+		class SyntheticTransaction
+		{
+		public:
+			SyntheticTransaction() : handle_(CreateTransaction(nullptr, nullptr, 0, 0, 0, 0, nullptr))
+			{
+				if (handle_ == INVALID_HANDLE_VALUE)
+					throw std::system_error(GetLastError(), std::system_category(), "CreateTransaction");
+			}
+			~SyntheticTransaction() { if (!finished_) RollbackTransaction(handle_); CloseHandle(handle_); }
+			HANDLE get() const { return handle_; }
+			void commit()
+			{
+				if (!CommitTransaction(handle_))
+					throw std::system_error(GetLastError(), std::system_category(), "CommitTransaction");
+				finished_ = true;
+			}
+			void rollback()
+			{
+				if (!RollbackTransaction(handle_))
+					throw std::system_error(GetLastError(), std::system_category(), "RollbackTransaction");
+				finished_ = true;
+			}
+		private:
+			HANDLE handle_;
+			bool finished_ = false;
+		};
+
+		class SyntheticHandles
+		{
+		public:
+			~SyntheticHandles() { for (const auto& [path, key] : keys) RegCloseKey(key); }
+			std::map<std::wstring, HKEY> keys;
+		};
+
+		SyntheticKeyState readSyntheticKey(HKEY key)
+		{
+			SyntheticKeyState state;
+			for (const auto& child : names(key, false)) state.children.insert(child);
+			for (const auto& name : names(key, true))
+			{
+				const auto value = readValue(key, name);
+				if (!value) throw std::runtime_error("Synthetic value changed during transaction");
+				state.values.emplace(name, *value);
+			}
+			return state;
+		}
+
+		bool matchesSnapshot(HKEY key, const RegistryKeySnapshot& expected)
+		{
+			const auto actual = readSyntheticKey(key);
+			if (actual.children != expected.children || actual.values.size() != expected.values.size()) return false;
+			for (const auto& [name, value] : expected.values)
+			{
+				const auto it = actual.values.find(name);
+				if (it == actual.values.end() || it->second.type != value.type || it->second.data != value.data)
+					return false;
+			}
+			return true;
+		}
+
+		void validatePlan(const RemovalPlan& plan)
+		{
+			const auto verified = planSelectedRemoval(plan.before, plan.removedNodePaths);
+			if (verified.after != plan.after || verified.removedNodePaths != plan.removedNodePaths ||
+				verified.removedBagSlots != plan.removedBagSlots)
+				throw std::invalid_argument("Removal plan contents do not match its selection");
+		}
+
+		void applyTransactionalPlan(const std::wstring& rootPath, const RemovalPlan& plan,
+			bool failBeforeCommit, const std::function<void()>& beforeCommit)
+		{
+			SyntheticTransaction transaction;
+			try
+			{
+				SyntheticHandles keys;
+				HKEY root = nullptr;
+				check(RegOpenKeyTransactedW(HKEY_CURRENT_USER, rootPath.c_str(), 0, KEY_ALL_ACCESS,
+					&root, transaction.get(), nullptr), "Open ShellBag transaction root");
+				keys.keys.emplace(L"", root);
+				const auto rootBefore = readSyntheticKey(root);
+				for (const auto& [path, state] : plan.before.keys)
+				{
+					HKEY key = nullptr;
+					const auto fullPath = rootPath + L"\\" + path;
+					check(RegOpenKeyTransactedW(HKEY_CURRENT_USER, fullPath.c_str(), 0, KEY_ALL_ACCESS,
+						&key, transaction.get(), nullptr), "Open ShellBag key in transaction");
+					keys.keys.emplace(path, key);
+					if (!matchesSnapshot(key, state)) throw std::runtime_error("ShellBag registry changed since the scan");
+				}
+
+				constexpr wchar_t guard[] = L"__ShellBagCleanupTransactionGuard";
+				for (const auto& [path, key] : keys.keys)
+				{
+					const auto status = RegQueryValueExW(key, guard, nullptr, nullptr, nullptr, nullptr);
+					if (status == ERROR_SUCCESS) throw std::runtime_error("Transaction guard value already exists");
+					if (status != ERROR_FILE_NOT_FOUND) check(status, "Check transaction guard");
+					check(RegSetValueExW(key, guard, 0, REG_BINARY, nullptr, 0), "Guard ShellBag key");
+					check(RegDeleteValueW(key, guard), "Remove ShellBag transaction guard");
+				}
+				if (!(readSyntheticKey(root) == rootBefore)) throw std::runtime_error("ShellBag root changed during transaction");
+				for (const auto& [path, state] : plan.before.keys)
+					if (!matchesSnapshot(keys.keys.at(path), state))
+						throw std::runtime_error("ShellBag registry changed during transaction");
+
+				for (const auto& [path, after] : plan.after.keys)
+				{
+					const auto& before = plan.before.keys.at(path);
+					const auto key = keys.keys.at(path);
+					for (const auto& [name, value] : before.values)
+						if (!after.values.contains(name)) check(RegDeleteValueW(key, name.c_str()), "Delete ShellBag value");
+					for (const auto& [name, value] : after.values)
+					{
+						const auto it = before.values.find(name);
+						if (it != before.values.end() && it->second == value) continue;
+						if (value.data.size() > (std::numeric_limits<DWORD>::max)())
+							throw std::length_error("ShellBag value too large");
+						check(RegSetValueExW(key, name.c_str(), 0, value.type, value.data.data(),
+							static_cast<DWORD>(value.data.size())), "Write ShellBag value");
+					}
+				}
+				std::vector<std::wstring> removed;
+				for (const auto& [path, state] : plan.before.keys)
+					if (!plan.after.keys.contains(path)) removed.push_back(path);
+				std::sort(removed.begin(), removed.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+				for (const auto& path : removed)
+				{
+					const auto [parent, child] = splitRegistryPath(path);
+					check(RegDeleteKeyTransactedW(keys.keys.at(parent), child.c_str(), 0, 0,
+						transaction.get(), nullptr), "Delete ShellBag key");
+				}
+				if (beforeCommit) beforeCommit();
+				if (failBeforeCommit) throw std::runtime_error("Injected failure before synthetic commit");
+				transaction.commit();
+			}
+			catch (...)
+			{
+				const auto error = std::current_exception();
+				try { transaction.rollback(); }
+				catch (const std::exception& rollbackError)
+				{
+					try { std::rethrow_exception(error); }
+					catch (const std::exception& originalError)
+					{
+						throw std::runtime_error(std::string("ShellBag transaction failed: ") + originalError.what() +
+							"; rollback failed: " + rollbackError.what());
+					}
+				}
+				std::rethrow_exception(error);
+			}
+		}
+	}
+
+	struct SyntheticRegistryFixture::Impl
+	{
+		std::wstring rootName;
+		std::map<std::wstring, SyntheticKeyState> expected;
+		std::map<std::wstring, std::optional<std::uint32_t>> slots;
+		SyntheticHandles original;
+		bool used = false;
+	};
+
+	SyntheticRegistryFixture::SyntheticRegistryFixture(const std::wstring& rootName,
+		const std::vector<SyntheticNode>& nodes, const std::vector<SyntheticBag>& bags,
+		const std::optional<std::vector<std::uint8_t>>& nodeSlots) : impl_(std::make_unique<Impl>())
+	{
+		impl_->rootName = rootName;
+		constexpr std::wstring_view prefix = L"ShellBagCoreSynthetic-";
+		if (!rootName.starts_with(prefix) || rootName.size() != prefix.size() + 32 ||
+			!std::all_of(rootName.begin() + prefix.size(), rootName.end(), [](wchar_t c) {
+				return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+			}))
+			throw std::invalid_argument("Invalid synthetic root name");
+		if (nodes.empty() || nodes.size() > 10000 || bags.size() > 10000)
+			throw std::invalid_argument("Invalid synthetic fixture size");
+
+		auto& expected = impl_->expected;
+		expected[L""].children = {L"BagMRU", L"Bags"};
+		expected[L"BagMRU"];
+		expected[L"Bags"];
+		std::map<std::wstring, const SyntheticNode*> byPath;
+		for (const auto& node : nodes)
+		{
+			if (!byPath.emplace(node.path, &node).second ||
+				(node.path != L"BagMRU" && !node.path.starts_with(L"BagMRU\\")))
+				throw std::invalid_argument("Invalid or duplicate synthetic node path");
+			expected[node.path];
+			impl_->slots.emplace(node.path, node.slot);
+		}
+		if (!byPath.contains(L"BagMRU") || !byPath.at(L"BagMRU")->itemData.empty())
+			throw std::invalid_argument("Synthetic root missing or has item data");
+		std::set<std::uint32_t> bagIds;
+		for (const auto& bag : bags)
+		{
+			if (!bagIds.insert(bag.slot).second) throw std::invalid_argument("Duplicate synthetic slot");
+			const auto name = std::to_wstring(bag.slot);
+			expected[L"Bags"].children.insert(name);
+			const auto bagPath = L"Bags\\" + name;
+			expected[bagPath].values.emplace(L"Payload", Value{REG_BINARY, bag.payload});
+			for (const auto& [relativePath, payload] : bag.subkeys)
+			{
+				const auto [relativeParent, child] = splitSyntheticPath(relativePath);
+				const auto parent = relativeParent.empty() ? bagPath : bagPath + L"\\" + relativeParent;
+				if (relativePath.empty() || relativePath.front() == L'\\' || child.empty() ||
+					!expected.contains(parent))
+					throw std::invalid_argument("Invalid synthetic bag subkey hierarchy");
+				expected.at(parent).children.insert(child);
+				expected[parent + L"\\" + child].values.emplace(L"Payload", Value{REG_BINARY, payload});
+			}
+		}
+		std::set<std::uint32_t> referenced;
+		for (const auto& [path, node] : byPath)
+		{
+			if (node->slot)
+			{
+				if (!bagIds.contains(*node->slot)) throw std::invalid_argument("Missing synthetic bag");
+				referenced.insert(*node->slot);
+				expected[path].values.emplace(L"NodeSlot", Value{REG_DWORD, syntheticDword(*node->slot)});
+			}
+			if (path == L"BagMRU") continue;
+			const auto [parent, name] = splitSyntheticPath(path);
+			const auto id = number(name);
+			if (!byPath.contains(parent) || !id || *id == 0xffffffffU || name != std::to_wstring(*id) ||
+				!validItemList(node->itemData))
+				throw std::invalid_argument("Invalid synthetic node or parent");
+			expected[parent].children.insert(name);
+			expected[parent].values.emplace(name, Value{REG_BINARY, node->itemData});
+		}
+		if (referenced != bagIds) throw std::invalid_argument("Unreferenced synthetic bag");
+		if (nodeSlots) expected[L"BagMRU"].values.emplace(L"NodeSlots", Value{REG_BINARY, *nodeSlots});
+		for (const auto& [path, node] : byPath)
+		{
+			std::vector<std::uint8_t> mru;
+			for (const auto& name : node->mruOrder)
+			{
+				const auto id = number(name);
+				if (!id || name != std::to_wstring(*id) || *id == 0xffffffffU)
+					throw std::invalid_argument("Invalid synthetic MRU identifier");
+				const auto bytes = syntheticDword(*id);
+				mru.insert(mru.end(), bytes.begin(), bytes.end());
+			}
+			mru.insert(mru.end(), 4, 0xff);
+			std::vector<RawNumericEntry> entries;
+			for (const auto& child : expected[path].children)
+				entries.push_back({child, true, expected[path].values.at(child).data});
+			const std::vector<std::wstring> children(expected[path].children.begin(), expected[path].children.end());
+			rewriteMruForRemoval(true, mru, entries, children, {});
+			expected[path].values.emplace(L"MRUListEx", Value{REG_BINARY, std::move(mru)});
+		}
+		for (const auto& [path, state] : expected)
+			for (const auto& [name, value] : state.values)
+				if (value.data.size() > (std::numeric_limits<DWORD>::max)())
+					throw std::length_error("Synthetic registry value too large");
+
+		HKEY root = nullptr;
+		DWORD disposition = 0;
+		check(RegCreateKeyExW(HKEY_CURRENT_USER, rootName.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE,
+			KEY_ALL_ACCESS, nullptr, &root, &disposition), "Create synthetic root");
+		if (disposition != REG_CREATED_NEW_KEY)
+		{
+			RegCloseKey(root);
+			throw std::invalid_argument("Synthetic root already exists");
+		}
+		impl_->original.keys.emplace(L"", root);
+		for (const auto& [path, state] : expected)
+		{
+			if (!path.empty())
+			{
+				const auto [parent, name] = splitSyntheticPath(path);
+				HKEY key = nullptr;
+				check(RegCreateKeyExW(impl_->original.keys.at(parent), name.c_str(), 0, nullptr,
+					REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, nullptr, &key, &disposition), "Create synthetic key");
+				if (disposition != REG_CREATED_NEW_KEY)
+				{
+					RegCloseKey(key);
+					throw std::runtime_error("Synthetic key unexpectedly exists");
+				}
+				impl_->original.keys.emplace(path, key);
+			}
+			for (const auto& [name, value] : state.values)
+				check(RegSetValueExW(impl_->original.keys.at(path), name.c_str(), 0, value.type,
+					value.data.data(), static_cast<DWORD>(value.data.size())), "Set synthetic value");
+		}
+	}
+
+	SyntheticRegistryFixture::~SyntheticRegistryFixture() = default;
+
+	void SyntheticRegistryFixture::deleteSelected(const std::vector<std::wstring>& paths, bool failBeforeCommit,
+		const std::function<void()>& beforeCommit)
+	{
+		if (impl_->used) throw std::logic_error("Synthetic fixture is single-use");
+		std::set<std::wstring> selected;
+		for (const auto& path : paths)
+			if (path == L"BagMRU" || !impl_->slots.contains(path) || !selected.insert(path).second)
+				throw std::invalid_argument("Invalid synthetic selection");
+		if (selected.empty()) throw std::invalid_argument("Empty synthetic selection");
+		for (const auto& path : selected)
+			for (const auto& child : impl_->expected.at(path).children)
+				if (!selected.contains(path + L"\\" + child))
+					throw std::invalid_argument("Selected node has unselected descendants");
+
+		std::map<std::wstring, std::vector<std::wstring>> removals;
+		for (const auto& path : selected)
+		{
+			const auto [parent, child] = splitSyntheticPath(path);
+			removals[parent].push_back(child);
+		}
+		std::map<std::wstring, std::vector<std::uint8_t>> rewritten;
+		for (const auto& [parent, removed] : removals)
+		{
+			const auto& state = impl_->expected.at(parent);
+			std::vector<RawNumericEntry> entries;
+			for (const auto& child : state.children)
+				entries.push_back({child, true, state.values.at(child).data});
+			const std::vector<std::wstring> children(state.children.begin(), state.children.end());
+			const auto& mru = state.values.at(L"MRUListEx");
+			rewritten[parent] = rewriteMruForRemoval(mru.type == REG_BINARY, mru.data, entries, children, removed);
+		}
+		std::set<std::uint32_t> removableSlots, retainedSlots;
+		for (const auto& [path, slot] : impl_->slots)
+			if (slot) (selected.contains(path) ? removableSlots : retainedSlots).insert(*slot);
+		for (auto slot : retainedSlots) removableSlots.erase(slot);
+
+		SyntheticTransaction transaction;
+		try
+		{
+			SyntheticHandles keys;
+			for (const auto& [path, original] : impl_->original.keys)
+			{
+				HKEY key = nullptr;
+				check(RegOpenKeyTransactedW(original, L"", 0, KEY_ALL_ACCESS, &key, transaction.get(), nullptr),
+					"Open synthetic key in transaction");
+				keys.keys.emplace(path, key);
+				if (!(readSyntheticKey(key) == impl_->expected.at(path)))
+					throw std::runtime_error("Synthetic registry conflict");
+			}
+			// Enlist every inspected key for writes before rechecking the snapshot.
+			constexpr wchar_t guard[] = L"__SyntheticTransactionGuard";
+			for (const auto& [path, key] : keys.keys)
+			{
+				check(RegSetValueExW(key, guard, 0, REG_BINARY, nullptr, 0), "Guard synthetic key");
+				check(RegDeleteValueW(key, guard), "Remove synthetic guard");
+			}
+			for (const auto& [path, key] : keys.keys)
+				if (!(readSyntheticKey(key) == impl_->expected.at(path)))
+					throw std::runtime_error("Synthetic registry conflict after enlistment");
+
+			for (const auto& [parent, removed] : removals)
+			{
+				const auto key = keys.keys.at(parent);
+				const auto& mru = rewritten.at(parent);
+				check(RegSetValueExW(key, L"MRUListEx", 0, REG_BINARY, mru.data(), static_cast<DWORD>(mru.size())),
+					"Write synthetic MRU");
+				for (const auto& name : removed) check(RegDeleteValueW(key, name.c_str()), "Delete synthetic item value");
+			}
+			std::vector<std::wstring> ordered(selected.begin(), selected.end());
+			std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+			for (const auto& path : ordered)
+			{
+				const auto [parent, child] = splitSyntheticPath(path);
+				check(RegDeleteKeyTransactedW(keys.keys.at(parent), child.c_str(), 0, 0, transaction.get(), nullptr),
+					"Delete synthetic node");
+			}
+			std::vector<std::wstring> bagKeys;
+			for (const auto slot : removableSlots)
+			{
+				const auto bagPath = L"Bags\\" + std::to_wstring(slot);
+				for (const auto& [path, state] : impl_->expected)
+					if (isPathWithin(path, bagPath)) bagKeys.push_back(path);
+			}
+			std::sort(bagKeys.begin(), bagKeys.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+			for (const auto& path : bagKeys)
+			{
+				const auto [parent, child] = splitSyntheticPath(path);
+				check(RegDeleteKeyTransactedW(keys.keys.at(parent), child.c_str(), 0, 0,
+					transaction.get(), nullptr), "Delete synthetic bag key");
+			}
+			if (beforeCommit) beforeCommit();
+			if (failBeforeCommit) throw std::runtime_error("Injected failure before synthetic commit");
+			transaction.commit();
+			impl_->used = true;
+		}
+		catch (...)
+		{
+			const auto error = std::current_exception();
+			try { transaction.rollback(); }
+			catch (const std::exception& rollbackError)
+			{
+				impl_->used = true;
+				try { std::rethrow_exception(error); }
+				catch (const std::exception& originalError)
+				{
+					throw std::runtime_error(std::string("Synthetic operation failed: ") + originalError.what() +
+						"; rollback failed: " + rollbackError.what());
+				}
+			}
+			std::rethrow_exception(error);
+		}
+	}
+
+	void SyntheticRegistryFixture::applyPlan(const RemovalPlan& plan, const std::wstring& backupPath,
+		bool failBeforeCommit, const std::function<void()>& beforeCommit)
+	{
+		if (impl_->used) throw std::logic_error("Synthetic fixture is single-use");
+		const auto captureFixture = [&] {
+			RegistrySnapshot snapshot;
+			HKEY root = nullptr;
+			check(RegOpenKeyExW(HKEY_CURRENT_USER, impl_->rootName.c_str(), 0, KEY_READ, &root),
+				"Open synthetic fixture for plan verification");
+			try
+			{
+				const auto rootChildren = names(root, false);
+				if (std::set<std::wstring>(rootChildren.begin(), rootChildren.end()) !=
+					std::set<std::wstring>{L"BagMRU", L"Bags"} || !names(root, true).empty())
+					throw std::runtime_error("Synthetic registry conflict at fixture root");
+				const auto readTree = [&](auto&& self, HKEY key, const std::wstring& path) -> void {
+					RegistryKeySnapshot state;
+					const auto children = names(key, false);
+					state.children.insert(children.begin(), children.end());
+					for (const auto& valueName : names(key, true))
+					{
+						const auto value = readValue(key, valueName);
+						if (!value) throw std::runtime_error("Synthetic value changed during plan verification");
+						if (!state.values.emplace(valueName, RegistryValueSnapshot{value->type, value->data}).second)
+							throw std::runtime_error("Duplicate synthetic value during plan verification");
+					}
+					if (!snapshot.keys.emplace(path, std::move(state)).second)
+						throw std::runtime_error("Duplicate synthetic key during plan verification");
+					for (const auto& child : children)
+					{
+						HKEY childKey = nullptr;
+						check(RegOpenKeyExW(key, child.c_str(), 0, KEY_READ, &childKey),
+							"Open synthetic child for plan verification");
+						try { self(self, childKey, path + L"\\" + child); }
+						catch (...) { RegCloseKey(childKey); throw; }
+						RegCloseKey(childKey);
+					}
+				};
+				for (const auto& child : rootChildren)
+				{
+					HKEY childKey = nullptr;
+					check(RegOpenKeyExW(root, child.c_str(), 0, KEY_READ, &childKey),
+						"Open synthetic root child for plan verification");
+					try { readTree(readTree, childKey, child); }
+					catch (...) { RegCloseKey(childKey); throw; }
+					RegCloseKey(childKey);
+				}
+			}
+			catch (...) { RegCloseKey(root); throw; }
+			RegCloseKey(root);
+			return snapshot;
+		};
+
+		const auto current = captureFixture();
+		if (current != plan.before) throw std::runtime_error("Removal plan is stale for synthetic registry");
+		validatePlan(plan);
+
+		writeVerifiedSnapshotBackup(plan.before, backupPath);
+		if (captureFixture() != plan.before)
+			throw std::runtime_error("Synthetic registry changed after backup; refusing to apply removal plan");
+		applyTransactionalPlan(impl_->rootName, plan, failBeforeCommit, beforeCommit);
+		impl_->used = true;
+		if (captureFixture() != plan.after)
+			throw std::runtime_error("Synthetic registry differs from the committed removal plan");
+	}
+
+	SelectionPreview previewSelection(const ScanResult& scan, const std::vector<std::wstring>& selectedPaths)
+	{
+		SelectionPreview preview;
+		preview.diagnosticCount = scan.diagnostics.size();
+		std::map<std::wstring, const Node*> nodes;
+		std::map<std::uint32_t, std::vector<std::wstring>> slotReferences;
+		for (const auto& node : scan.nodes)
+		{
+			if (!nodes.emplace(node.registryPath, &node).second)
+				throw std::invalid_argument("Duplicate registry path in scan");
+			if (node.slot) slotReferences[*node.slot].push_back(node.registryPath);
+		}
+
+		std::map<std::wstring, std::size_t> selected;
+		for (const auto& path : selectedPaths)
+		{
+			const auto node = nodes.find(path);
+			if (path == L"BagMRU" || node == nodes.end() || !selected.emplace(path, preview.items.size()).second)
+				throw std::invalid_argument("Invalid or duplicate selected registry path");
+			preview.items.push_back({*node->second, {}, {}});
+		}
+
+		for (const auto& node : scan.nodes)
+		{
+			if (selected.contains(node.registryPath)) continue;
+			auto separator = node.registryPath.rfind(L'\\');
+			while (separator != std::wstring::npos)
+			{
+				const auto ancestor = selected.find(node.registryPath.substr(0, separator));
+				if (ancestor != selected.end())
+					preview.items[ancestor->second].unselectedDescendants.push_back(node.registryPath);
+				if (separator == 0) break;
+				separator = node.registryPath.rfind(L'\\', separator - 1);
+			}
+		}
+		for (auto& item : preview.items)
+		{
+			if (!item.node.slot) continue;
+			for (const auto& path : slotReferences.at(*item.node.slot))
+				if (!selected.contains(path)) item.unselectedSlotReferences.push_back(path);
+		}
+		return preview;
 	}
 
 	ScanResult scanCurrentUser()
@@ -444,5 +1430,141 @@ namespace ShellBagCore
 			if (!slots.contains(id))
 				diagnostic(result, L"Bags\\" + std::to_wstring(id), L"Bag has no matching NodeSlot");
 		return result;
+	}
+
+	RegistrySnapshot captureCurrentUserSnapshot()
+	{
+		RegistrySnapshot snapshot;
+		std::vector<std::pair<std::wstring, std::wstring>> pending;
+		for (const auto* root : {L"BagMRU", L"Bags"})
+			pending.emplace_back(root, std::wstring(shellPath) + root);
+
+		while (!pending.empty())
+		{
+			auto [relativePath, registryPath] = std::move(pending.back());
+			pending.pop_back();
+			Key key(registryPath);
+			RegistryKeySnapshot keySnapshot;
+			for (const auto& name : names(key.get(), true))
+			{
+				const auto value = readValue(key.get(), name);
+				if (!value)
+					throw std::system_error(ERROR_FILE_NOT_FOUND, std::system_category(),
+						"Registry value changed during snapshot");
+				if (!keySnapshot.values.emplace(name, RegistryValueSnapshot{value->type, value->data}).second)
+					throw std::runtime_error("Duplicate registry value name during snapshot");
+			}
+			for (const auto& child : names(key.get(), false))
+			{
+				if (!keySnapshot.children.insert(child).second)
+					throw std::runtime_error("Duplicate registry subkey name during snapshot");
+				pending.emplace_back(relativePath + L"\\" + child, registryPath + L"\\" + child);
+			}
+			if (!snapshot.keys.emplace(std::move(relativePath), std::move(keySnapshot)).second)
+				throw std::runtime_error("Duplicate registry path during snapshot");
+		}
+		return snapshot;
+	}
+
+	void writeVerifiedSnapshotBackup(const RegistrySnapshot& snapshot, const std::wstring& filePath)
+	{
+		if (filePath.empty()) throw std::invalid_argument("Snapshot backup path is empty");
+		const auto bytes = encodeSnapshot(snapshot);
+		const auto file = CreateFileW(filePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			throw std::system_error(GetLastError(), std::system_category(), "Create snapshot backup");
+		try
+		{
+			std::size_t offset = 0;
+			while (offset < bytes.size())
+			{
+				const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset,
+					(std::numeric_limits<DWORD>::max)()));
+				DWORD written = 0;
+				if (!WriteFile(file, bytes.data() + offset, count, &written, nullptr))
+					throw std::system_error(GetLastError(), std::system_category(), "Write snapshot backup");
+				if (written == 0) throw std::runtime_error("Snapshot backup write made no progress");
+				offset += written;
+			}
+			if (!FlushFileBuffers(file))
+				throw std::system_error(GetLastError(), std::system_category(), "Flush snapshot backup");
+		}
+		catch (...)
+		{
+			CloseHandle(file);
+			throw;
+		}
+		if (!CloseHandle(file))
+			throw std::system_error(GetLastError(), std::system_category(), "Close snapshot backup");
+		if (readSnapshotBackup(filePath) != snapshot)
+			throw std::runtime_error("Snapshot backup read-back verification failed");
+	}
+
+	RegistrySnapshot readSnapshotBackup(const std::wstring& filePath)
+	{
+		if (filePath.empty()) throw std::invalid_argument("Snapshot backup path is empty");
+		HANDLE file = CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			throw std::system_error(GetLastError(), std::system_category(), "Open snapshot backup");
+		try
+		{
+			LARGE_INTEGER size{};
+			if (!GetFileSizeEx(file, &size))
+				throw std::system_error(GetLastError(), std::system_category(), "Get snapshot backup size");
+			if (size.QuadPart < 12 || size.QuadPart > static_cast<LONGLONG>(maxSnapshotArchiveSize))
+				throw std::invalid_argument("Snapshot backup size is invalid");
+			std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
+			std::size_t offset = 0;
+			while (offset < bytes.size())
+			{
+				const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset,
+					(std::numeric_limits<DWORD>::max)()));
+				DWORD read = 0;
+				if (!ReadFile(file, bytes.data() + offset, count, &read, nullptr))
+					throw std::system_error(GetLastError(), std::system_category(), "Read snapshot backup");
+				if (read == 0) throw std::runtime_error("Snapshot backup read ended prematurely");
+				offset += read;
+			}
+			const auto closeSucceeded = CloseHandle(file);
+			const auto closeError = closeSucceeded ? ERROR_SUCCESS : GetLastError();
+			file = INVALID_HANDLE_VALUE;
+			if (!closeSucceeded)
+				throw std::system_error(closeError, std::system_category(), "Close snapshot backup");
+			return decodeSnapshot(bytes);
+		}
+		catch (...)
+		{
+			if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+			throw;
+		}
+	}
+
+	void verifyCurrentUserSnapshot(const RegistrySnapshot& expected)
+	{
+		if (captureCurrentUserSnapshot() != expected)
+			throw std::runtime_error("ShellBag registry changed since the snapshot; stop before applying changes");
+	}
+
+	void applyCurrentUserRemoval(const RemovalPlan& plan, const std::wstring& backupPath,
+		const std::wstring& regBackupDirectory)
+	{
+		validatePlan(plan);
+		verifyCurrentUserSnapshot(plan.before);
+		writeVerifiedSnapshotBackup(plan.before, backupPath);
+		exportCurrentUserBackup(regBackupDirectory);
+		verifyCurrentUserSnapshot(plan.before);
+		const std::wstring rootPath(shellPath, std::size(shellPath) - 2);
+		applyTransactionalPlan(rootPath, plan, false, {});
+		try
+		{
+			if (captureCurrentUserSnapshot() != plan.after)
+				throw std::runtime_error("the committed registry differs from the removal plan");
+		}
+		catch (const std::exception& error)
+		{
+			throw std::runtime_error(std::string("Removal committed but post-commit verification failed: ") + error.what());
+		}
 	}
 }

@@ -2,14 +2,23 @@
 #include "..\ShellBagCore\ShellBagCore.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QDateTime>
+#include <QtCore/QFileInfo>
 #include <QtCore/QSignalBlocker>
+#include <QtCore/QUuid>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QHeaderView>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTreeWidget>
+#include <QtWidgets/QVBoxLayout>
 
-#include <system_error>
+#include <stdexcept>
 
 namespace
 {
@@ -62,13 +71,202 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         }
         ui->selectionLabel->setText(tr("Selected: %1 (selection only; nothing is deleted)").arg(count));
         ui->clearSelectionButton->setEnabled(count != 0);
+        ui->previewSelectionButton->setEnabled(count != 0 && scanResult.has_value());
+        ui->removeSelectionButton->setEnabled(count != 0 && scanSnapshot.has_value());
         ui->selectMissingButton->setEnabled(hasSelectableItems);
     };
 
     connect(ui->nodesTreeWidget, &QTreeWidget::itemChanged, this,
-        [updateSelection](QTreeWidgetItem *, int column) {
-            if (column == 0) updateSelection();
+        [this, updateSelection](QTreeWidgetItem *item, int column) {
+            if (column == 0) {
+                autoSelectedMissing.remove(item->text(1));
+                updateSelection();
+            }
         });
+
+    connect(ui->previewSelectionButton, &QPushButton::clicked, this, [this]() {
+        if (!scanResult) return;
+        std::vector<std::wstring> selectedPaths;
+        for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+        {
+            const auto *item = ui->nodesTreeWidget->topLevelItem(i);
+            if (item->checkState(0) == Qt::Checked)
+                selectedPaths.push_back(item->text(1).toStdWString());
+        }
+        try
+        {
+            const auto preview = ShellBagCore::previewSelection(*scanResult, selectedPaths);
+            QStringList lines;
+            for (const auto &item : preview.items)
+            {
+                lines << tr("BagMRU key: %1").arg(QString::fromStdWString(item.node.registryPath));
+                lines << tr("Folder path: %1").arg(item.node.folderPath
+                    ? QString::fromStdWString(*item.node.folderPath) : tr("Unavailable"));
+                lines << tr("Shell name: %1").arg(item.node.shellDisplayName
+                    ? QString::fromStdWString(*item.node.shellDisplayName) : tr("Unavailable"));
+                lines << tr("NodeSlot: %1").arg(item.node.slot ? QString::number(*item.node.slot) : tr("None"));
+                lines << tr("Unselected descendants: %1").arg(item.unselectedDescendants.size());
+                for (const auto &path : item.unselectedDescendants)
+                    lines << tr("  Retain: %1").arg(QString::fromStdWString(path));
+                if (item.node.slot)
+                {
+                    lines << tr("Unselected nodes referencing this slot: %1").arg(item.unselectedSlotReferences.size());
+                    for (const auto &path : item.unselectedSlotReferences)
+                        lines << tr("  Retain reference: %1").arg(QString::fromStdWString(path));
+                }
+                lines << QString();
+            }
+            QDialog dialog(this);
+            dialog.setWindowTitle(tr("Selection preview (read-only)"));
+            dialog.resize(800, 600);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *summary = new QLabel(tr("Selected: %1; scan diagnostics: %2. This is not an executable deletion plan.\n"
+                "Unselected descendants must be retained; slots referenced by unselected nodes must not be deleted.\n"
+                "The scan may be stale or incomplete. No registry data or files will be changed.")
+                .arg(preview.items.size()).arg(preview.diagnosticCount), &dialog);
+            summary->setWordWrap(true);
+            layout->addWidget(summary);
+            auto *details = new QPlainTextEdit(&dialog);
+            details->setObjectName(QStringLiteral("selectionPreviewDetails"));
+            details->setReadOnly(true);
+            details->setPlainText(lines.join(QLatin1Char('\n')));
+            layout->addWidget(details);
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            layout->addWidget(buttons);
+            dialog.exec();
+        }
+        catch (const std::exception &error)
+        {
+            QMessageBox::critical(this, tr("Preview failed"), QString::fromLocal8Bit(error.what()));
+        }
+    });
+    connect(ui->removeSelectionButton, &QPushButton::clicked, this, [this, updateSelection]() {
+        if (!scanResult || !scanSnapshot) return;
+        bool applyStarted = false;
+        QString backupPath;
+        QString regBackupDirectory;
+        const auto invalidateScan = [this, updateSelection]() {
+            scanSnapshot.reset();
+            scanResult.reset();
+            autoSelectedMissing.clear();
+            ui->nodesTreeWidget->clear();
+            ui->diagnosticsTextEdit->clear();
+            ui->summaryLabel->setText(tr("Results invalidated. Rescan before removing anything."));
+            updateSelection();
+        };
+        const auto reportFailure = [this, &applyStarted, &backupPath, &regBackupDirectory, &invalidateScan](const QString &reason) {
+            unsetCursor();
+            invalidateScan();
+            const auto outcome = applyStarted
+                ? tr("Removal failed or could not be verified. Registry changes may have committed. Partial or complete backups may exist at:\nSnapshot: %1\nREG directory: %2\nDo not assume that nothing changed.").arg(backupPath, regBackupDirectory)
+                : tr("Removal was not started; no registry changes or removal backup were made by this attempt.");
+            QMessageBox::critical(this, tr("Removal failed; rescan required"),
+                outcome + tr("\n\n%1\n\nRescan before another removal.").arg(reason));
+        };
+        try
+        {
+            std::vector<std::wstring> selectedPaths;
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                const auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                if (item->checkState(0) == Qt::Checked)
+                    selectedPaths.push_back(item->text(1).toStdWString());
+            }
+            if (selectedPaths.empty()) throw std::runtime_error("No nodes are selected.");
+            const auto plan = ShellBagCore::planSelectedRemoval(*scanSnapshot, selectedPaths);
+            QStringList lines;
+            lines << tr("Selected nodes to remove: %1").arg(plan.removedNodePaths.size());
+            lines << tr("Bags slots to remove: %1").arg(plan.removedBagSlots.size());
+            lines << QString() << tr("Selected nodes and folder paths:");
+            for (const auto &path : plan.removedNodePaths)
+            {
+                const ShellBagCore::Node *found = nullptr;
+                for (const auto &node : scanResult->nodes)
+                    if (node.registryPath == path) { found = &node; break; }
+                if (!found) throw std::runtime_error("A planned node is missing from the associated scan.");
+                lines << tr("  %1\n    Folder: %2").arg(QString::fromStdWString(path),
+                    found->folderPath ? QString::fromStdWString(*found->folderPath) : tr("Unavailable"));
+            }
+            lines << QString() << tr("Registry paths affected (relative to the ShellBag roots):");
+            for (const auto &[path, key] : plan.before.keys)
+            {
+                const auto after = plan.after.keys.find(path);
+                if (after == plan.after.keys.end() || !(after->second == key))
+                    lines << tr("  %1%2").arg(QString::fromStdWString(path),
+                        after == plan.after.keys.end() ? tr(" (removed)") : tr(" (modified)"));
+            }
+            for (const auto &[path, key] : plan.after.keys)
+                if (!plan.before.keys.contains(path)) lines << tr("  %1 (added)").arg(QString::fromStdWString(path));
+            lines << QString() << tr("Removed Bag slots:");
+            for (const auto slot : plan.removedBagSlots) lines << tr("  Bags\\%1").arg(slot);
+
+            const auto suggested = QDir::home().filePath(QStringLiteral("ShellBagBackup-%1-%2.sbcsnap")
+                .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+                    QUuid::createUuid().toString(QUuid::WithoutBraces)));
+            backupPath = QFileDialog::getSaveFileName(this, tr("Choose a NEW backup file"), suggested,
+                tr("ShellBag snapshot (*.sbcsnap);;All files (*)"), nullptr, QFileDialog::DontConfirmOverwrite);
+            if (backupPath.isEmpty()) return;
+            backupPath = QDir::toNativeSeparators(backupPath);
+            if (QFileInfo::exists(backupPath))
+                throw std::runtime_error("The backup path already exists. Choose a new file; existing files are never overwritten.");
+            regBackupDirectory = backupPath + QStringLiteral(".reg-backup");
+            if (QFileInfo::exists(regBackupDirectory))
+                throw std::runtime_error("The REG backup directory already exists. Choose a different snapshot path.");
+
+            QDialog dialog(this);
+            dialog.setWindowTitle(tr("Confirm removal"));
+            dialog.resize(850, 650);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *warning = new QLabel(tr("EXPERIMENTAL: use only in Windows Sandbox or a disposable test account. "
+                "This permanently removes the listed registry data and its folder view settings. "
+                "There is no automatic restore. The REG backups can be imported manually, but importing merges data and may overwrite newer settings or leave conflicts. "
+                "The exports are not atomic or content-verified and do not preserve key permissions. "
+                "Slot capacity recovery is not guaranteed. A commit may complete even if a later verification fails. "
+                "A verified snapshot and REG exports will be created at the paths below; protect them because they contain private folder data.\n\nSnapshot: %1\nREG directory: %2")
+                .arg(backupPath, regBackupDirectory), &dialog);
+            warning->setWordWrap(true);
+            layout->addWidget(warning);
+            auto *details = new QPlainTextEdit(&dialog);
+            details->setReadOnly(true);
+            details->setPlainText(lines.join(QLatin1Char('\n')));
+            layout->addWidget(details);
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+            auto *confirm = buttons->addButton(tr("Confirm removal"), QDialogButtonBox::AcceptRole);
+            confirm->setAutoDefault(false);
+            buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            layout->addWidget(buttons);
+            if (dialog.exec() != QDialog::Accepted) return;
+
+            setCursor(Qt::WaitCursor);
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                const auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                if (item->checkState(0) != Qt::Checked || !autoSelectedMissing.contains(item->text(1))) continue;
+                const auto folder = item->text(2);
+                if (folder.isEmpty() || ShellBagCore::probeFolder(folder.toStdWString()).status != ShellBagCore::FolderProbeStatus::Missing)
+                    throw std::runtime_error("An automatically selected folder is no longer confirmed missing; removal was stopped.");
+            }
+            applyStarted = true;
+            ShellBagCore::applyCurrentUserRemoval(plan, backupPath.toStdWString(), regBackupDirectory.toStdWString());
+            unsetCursor();
+            invalidateScan();
+            QMessageBox::information(this, tr("Removal completed"),
+                tr("The confirmed removal completed.\nSnapshot: %1\nREG directory: %2\n\n"
+                   "The REG files can be imported manually, but may conflict with newer settings. There is no automatic restore. Rescan before another removal.")
+                    .arg(backupPath, regBackupDirectory));
+        }
+        catch (const std::exception &error)
+        {
+            reportFailure(QString::fromLocal8Bit(error.what()));
+        }
+        catch (...)
+        {
+            reportFailure(tr("An unknown error occurred."));
+        }
+    });
     connect(ui->clearSelectionButton, &QPushButton::clicked, this, [this, updateSelection]() {
         const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
         ui->nodesTreeWidget->setSortingEnabled(false);
@@ -81,7 +279,34 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             }
         }
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
+        autoSelectedMissing.clear();
         updateSelection();
+    });
+
+    connect(ui->exportBackupButton, &QPushButton::clicked, this, [this]() {
+        const auto parent = QFileDialog::getExistingDirectory(this, tr("Choose a backup location"));
+        if (parent.isEmpty()) return;
+        const auto name = QStringLiteral("ShellBagBackup-%1-%2")
+            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+                QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto directory = QDir::toNativeSeparators(QDir(parent).filePath(name));
+        setCursor(Qt::WaitCursor);
+        try
+        {
+            ShellBagCore::exportCurrentUserBackup(directory.toStdWString());
+            unsetCursor();
+            QMessageBox::information(this, tr("Backup exported"),
+                tr("BagMRU.reg and Bags.reg were exported to:\n%1\n\n"
+                   "Keep both files together in a protected location. The exports are not an atomic snapshot.")
+                    .arg(directory));
+        }
+        catch (const std::exception &error)
+        {
+            unsetCursor();
+            QMessageBox::critical(this, tr("Backup incomplete"),
+                tr("The backup could not be completed. Any files already created have been retained at:\n%1\n\n%2")
+                    .arg(directory, QString::fromLocal8Bit(error.what())));
+        }
     });
 
     connect(ui->selectMissingButton, &QPushButton::clicked, this, [this, updateSelection]() {
@@ -110,7 +335,11 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                         continue;
                     case ShellBagCore::FolderProbeStatus::Missing:
                         if (item->checkState(0) == Qt::Checked) ++alreadySelected;
-                        else { item->setCheckState(0, Qt::Checked); ++selected; }
+                        else {
+                            item->setCheckState(0, Qt::Checked);
+                            autoSelectedMissing.insert(item->text(1));
+                            ++selected;
+                        }
                         continue;
                     case ShellBagCore::FolderProbeStatus::UnsupportedPath:
                         reason = tr("Unsupported path or non-fixed drive");
@@ -184,11 +413,19 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->scanButton->setEnabled(false);
         ui->nodesTreeWidget->setSortingEnabled(false);
         ui->nodesTreeWidget->clear();
+        scanResult.reset();
+        scanSnapshot.reset();
+        autoSelectedMissing.clear();
         updateSelection();
         ui->diagnosticsTextEdit->clear();
         try
         {
-            const auto result = ShellBagCore::scanCurrentUser();
+            const auto before = ShellBagCore::captureCurrentUserSnapshot();
+            scanResult = ShellBagCore::scanCurrentUser();
+            const auto after = ShellBagCore::captureCurrentUserSnapshot();
+            const auto &result = *scanResult;
+            if (before == after && result.diagnostics.empty())
+                scanSnapshot = before;
             std::size_t resolvedPaths = 0;
             std::size_t shellNames = 0;
             for (const auto &node : result.nodes)
@@ -235,11 +472,30 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     QString::fromStdWString(entry.message));
             ui->summaryLabel->setText(tr("BagMRU nodes: %1; filesystem paths resolved: %2; Shell names: %3; numeric Bags: %4; diagnostics: %5.")
                 .arg(result.nodes.size()).arg(resolvedPaths).arg(shellNames).arg(result.bagCount).arg(result.diagnostics.size()));
+            if (!scanSnapshot)
+            {
+                ui->summaryLabel->setText(ui->summaryLabel->text() + tr(" Removal unavailable; rescan required."));
+                QMessageBox::warning(this, tr("Rescan required"),
+                    tr("The registry snapshot changed during scanning or the scan reported diagnostics. "
+                       "These results cannot be used for removal. Rescan before removing anything."));
+            }
         }
-        catch (const std::system_error &error)
+        catch (const std::exception &error)
         {
-            ui->summaryLabel->setText(tr("Scan failed; no results are available."));
-            QMessageBox::critical(this, tr("Scan failed"), QString::fromLocal8Bit(error.what()));
+            scanResult.reset();
+            scanSnapshot.reset();
+            ui->nodesTreeWidget->clear();
+            ui->summaryLabel->setText(tr("Scan failed; no results are available. Rescan is required."));
+            QMessageBox::critical(this, tr("Scan failed"),
+                tr("%1\n\nRescan before removing anything.").arg(QString::fromLocal8Bit(error.what())));
+        }
+        catch (...)
+        {
+            scanResult.reset();
+            scanSnapshot.reset();
+            ui->nodesTreeWidget->clear();
+            ui->summaryLabel->setText(tr("Scan failed; no results are available. Rescan is required."));
+            QMessageBox::critical(this, tr("Scan failed"), tr("An unknown error occurred. Rescan is required."));
         }
         ui->nodesTreeWidget->setSortingEnabled(true);
         updateSelection();

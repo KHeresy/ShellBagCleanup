@@ -50,16 +50,6 @@
        </property>
       </widget>
      </item>
-     <item>
-      <widget class="QPushButton" name="clearSelectionButton">
-       <property name="text">
-        <string>Clear checked items</string>
-       </property>
-       <property name="enabled">
-        <bool>false</bool>
-       </property>
-      </widget>
-     </item>
     </layout>
    </item>
    <item>
@@ -128,6 +118,60 @@
      </property>
     </widget>
    </item>
+   <item>
+     <layout class="QHBoxLayout" name="bottomActionsLayout">
+      <item>
+       <widget class="QPushButton" name="exportBackupButton">
+        <property name="text">
+         <string>Export backup...</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="previewSelectionButton">
+        <property name="text">
+         <string>Preview selected...</string>
+        </property>
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="removeSelectionButton">
+        <property name="text">
+         <string>Remove selected...</string>
+        </property>
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="bottomActionsSpacer">
+        <property name="orientation">
+         <enum>Qt::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>40</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QPushButton" name="clearSelectionButton">
+        <property name="text">
+         <string>Clear checked items</string>
+        </property>
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
   </layout>
  </widget>
  <layoutDefault spacing="6" margin="11" />

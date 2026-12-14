@@ -2,7 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -13,6 +17,57 @@ namespace ShellBagCore
 		std::wstring location;
 		std::wstring message;
 	};
+
+	struct RegistryValueSnapshot
+	{
+		std::uint32_t type;
+		std::vector<std::uint8_t> data;
+		bool operator==(const RegistryValueSnapshot&) const = default;
+	};
+
+	struct RegistryKeySnapshot
+	{
+		std::set<std::wstring> children;
+		std::map<std::wstring, RegistryValueSnapshot> values;
+		bool operator==(const RegistryKeySnapshot&) const = default;
+	};
+
+	struct RegistrySnapshot
+	{
+		std::map<std::wstring, RegistryKeySnapshot> keys;
+		bool operator==(const RegistrySnapshot&) const = default;
+	};
+
+	// Captures exact value types/data and child names under both ShellBag roots.
+	// This read-only traversal is not an atomic registry snapshot.
+	RegistrySnapshot captureCurrentUserSnapshot();
+	// Writes a new binary snapshot file, flushes it, then reads it back and verifies equality.
+	// A failed operation may leave a partial file; the caller must protect the file because
+	// it may contain private folder data. Key security descriptors are not included, and
+	// there is no restore API for this format.
+	void writeVerifiedSnapshotBackup(const RegistrySnapshot& snapshot, const std::wstring& filePath);
+	RegistrySnapshot readSnapshotBackup(const std::wstring& filePath);
+	// Throws if the current raw registry snapshot differs from the expected state.
+	void verifyCurrentUserSnapshot(const RegistrySnapshot& expected);
+
+	struct RemovalPlan
+	{
+		RegistrySnapshot before;
+		RegistrySnapshot after;
+		std::vector<std::wstring> removedNodePaths;
+		std::vector<std::uint32_t> removedBagSlots;
+	};
+
+	// Purely plans changes against a complete raw snapshot. Rejects inconsistent,
+	// unknown, malformed, or partially selected data. Does not write the registry.
+	// Callers must separately validate the selection's intended folder criteria.
+	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
+		const std::vector<std::wstring>& selectedPaths);
+	// Creates a verified snapshot and exports both .reg files to a new directory,
+	// then applies the validated plan in a registry transaction. The exports are not
+	// atomic or content-verified. A post-commit verification failure may mean changes committed.
+	void applyCurrentUserRemoval(const RemovalPlan& plan, const std::wstring& backupPath,
+		const std::wstring& regBackupDirectory);
 
 	struct Node
 	{
@@ -39,6 +94,83 @@ namespace ShellBagCore
 		std::vector<Diagnostic> diagnostics;
 	};
 
+	struct SelectionPreviewItem
+	{
+		Node node;
+		std::vector<std::wstring> unselectedDescendants;
+		std::vector<std::wstring> unselectedSlotReferences;
+	};
+
+	struct SelectionPreview
+	{
+		std::vector<SelectionPreviewItem> items;
+		std::size_t diagnosticCount = 0;
+	};
+
+	// Analyses the supplied scan only; does not read or modify the registry.
+	// Rejects root, duplicate and unknown selections.
+	SelectionPreview previewSelection(const ScanResult& scan, const std::vector<std::wstring>& selectedPaths);
+
+	struct RawNumericEntry
+	{
+		std::wstring name;
+		bool isBinary;
+		std::vector<std::uint8_t> data;
+	};
+
+	// Pure validation and transformation of a single parent's numeric entries and
+	// MRUListEx. The caller must supply all numeric values and all child key names.
+	// Rejects inconsistent or noncanonical data. This is not a deletion plan and
+	// does not validate descendants, slots, unknown values, or live registry state.
+	std::vector<std::uint8_t> rewriteMruForRemoval(bool mruIsBinary,
+		const std::vector<std::uint8_t>& mru, const std::vector<RawNumericEntry>& entries,
+		const std::vector<std::wstring>& childNames, const std::vector<std::wstring>& removedNames);
+
+	struct SyntheticNode
+	{
+		std::wstring path;
+		std::optional<std::uint32_t> slot;
+		std::vector<std::uint8_t> itemData;
+		std::vector<std::wstring> mruOrder;
+	};
+
+	struct SyntheticBag
+	{
+		std::uint32_t slot;
+		std::vector<std::uint8_t> payload;
+		std::map<std::wstring, std::vector<std::uint8_t>> subkeys;
+	};
+
+	// Experimental fixture only: creates a NEW direct HKCU child named
+	// ShellBagCoreSynthetic-<32 lowercase hex digits>. It cannot attach to an
+	// existing root or real Explorer data. It creates a closed-schema fixture;
+	// initialization is not transactional and may leave a partial root on error.
+	// The caller owns cleanup. Not thread-safe, not a production deletion API,
+	// and provides no verified backup.
+	class SyntheticRegistryFixture
+	{
+	public:
+		SyntheticRegistryFixture(const std::wstring& rootName, const std::vector<SyntheticNode>& nodes,
+			const std::vector<SyntheticBag>& bags,
+			const std::optional<std::vector<std::uint8_t>>& nodeSlots = std::nullopt);
+		~SyntheticRegistryFixture();
+		SyntheticRegistryFixture(const SyntheticRegistryFixture&) = delete;
+		SyntheticRegistryFixture& operator=(const SyntheticRegistryFixture&) = delete;
+		// All requested nodes and their descendants must be selected. Paths are
+		// relative to the fixture root. Throws on conflict or failed transaction.
+		// The failure switch and hook are solely for testing atomic rollback and
+		// conflicting writes. A failed fixture construction can leave a partial root.
+		void deleteSelected(const std::vector<std::wstring>& paths, bool failBeforeCommit = false,
+			const std::function<void()>& beforeCommit = {});
+		// Synthetic-only end-to-end path: validates the plan, writes and verifies its
+		// before snapshot, rechecks fixture state, then applies transactionally.
+		void applyPlan(const RemovalPlan& plan, const std::wstring& backupPath,
+			bool failBeforeCommit = false, const std::function<void()>& beforeCommit = {});
+	private:
+		struct Impl;
+		std::unique_ptr<Impl> impl_;
+	};
+
 	enum class FolderProbeStatus
 	{
 		Exists,
@@ -57,6 +189,10 @@ namespace ShellBagCore
 
 	FolderProbeResult probeFolder(const std::wstring& path);
 	bool isValidShellItemList(const std::vector<std::uint8_t>& data);
+
+	// Creates directory and exports both complete subtrees; directory must not exist.
+	// Throws on failure; a partial backup may remain in the directory.
+	void exportCurrentUserBackup(const std::wstring& directory);
 
 	// Throws std::system_error if the registry cannot be read completely.
 	ScanResult scanCurrentUser();
