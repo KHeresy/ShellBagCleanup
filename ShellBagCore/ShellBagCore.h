@@ -41,14 +41,6 @@ namespace ShellBagCore
 	// Captures exact value types/data and child names under both ShellBag roots.
 	// This read-only traversal is not an atomic registry snapshot.
 	RegistrySnapshot captureCurrentUserSnapshot();
-	// Writes a new binary snapshot file, flushes it, then reads it back and verifies equality.
-	// A failed operation may leave a partial file; the caller must protect the file because
-	// it may contain private folder data. Key security descriptors are not included, and
-	// there is no restore API for this format.
-	void writeVerifiedSnapshotBackup(const RegistrySnapshot& snapshot, const std::wstring& filePath);
-	RegistrySnapshot readSnapshotBackup(const std::wstring& filePath);
-	// Throws if the current raw registry snapshot differs from the expected state.
-	void verifyCurrentUserSnapshot(const RegistrySnapshot& expected);
 
 	struct RemovalPlan
 	{
@@ -63,11 +55,15 @@ namespace ShellBagCore
 	// Callers must separately validate the selection's intended folder criteria.
 	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
 		const std::vector<std::wstring>& selectedPaths);
-	// Creates a verified snapshot and exports both .reg files to a new directory,
-	// then applies the validated plan in a registry transaction. The exports are not
-	// atomic or content-verified. A post-commit verification failure may mean changes committed.
-	void applyCurrentUserRemoval(const RemovalPlan& plan, const std::wstring& backupPath,
-		const std::wstring& regBackupDirectory);
+	// Replans against current data while preserving selected identities and contents,
+	// and the set and contents of slots scheduled for deletion.
+	RemovalPlan rebaseRemovalPlan(const RemovalPlan& plan, const RegistrySnapshot& current);
+	// Checks the affected keys and parent indices after a successful commit.
+	bool removalResultMatches(const RemovalPlan& plan, const RegistrySnapshot& current);
+	// Applies the validated plan in a registry transaction without creating a backup.
+	// Users may optionally export .reg backups separately. A post-commit verification
+	// failure may mean changes committed.
+	void applyCurrentUserRemoval(const RemovalPlan& plan);
 
 	struct Node
 	{
@@ -162,10 +158,9 @@ namespace ShellBagCore
 		// conflicting writes. A failed fixture construction can leave a partial root.
 		void deleteSelected(const std::vector<std::wstring>& paths, bool failBeforeCommit = false,
 			const std::function<void()>& beforeCommit = {});
-		// Synthetic-only end-to-end path: validates the plan, writes and verifies its
-		// before snapshot, rechecks fixture state, then applies transactionally.
-		void applyPlan(const RemovalPlan& plan, const std::wstring& backupPath,
-			bool failBeforeCommit = false, const std::function<void()>& beforeCommit = {});
+		// Synthetic-only end-to-end path: validates and applies the plan transactionally.
+		void applyPlan(const RemovalPlan& plan, bool failBeforeCommit = false,
+			const std::function<void()>& beforeCommit = {});
 	private:
 		struct Impl;
 		std::unique_ptr<Impl> impl_;

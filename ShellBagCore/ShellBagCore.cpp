@@ -149,159 +149,6 @@ namespace ShellBagCore
 				(static_cast<std::uint32_t>(bytes[3]) << 24);
 		}
 
-		constexpr std::uint8_t snapshotMagic[] = {'S', 'B', 'C', 'S', 'N', 'A', 'P', 1};
-		constexpr std::size_t maxSnapshotArchiveSize = 512ULL * 1024 * 1024;
-		constexpr std::uint32_t maxSnapshotEntryCount = 1000000;
-
-		void appendU32(std::vector<std::uint8_t>& bytes, std::uint32_t value)
-		{
-			for (unsigned shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::uint8_t>(value >> shift));
-		}
-
-		void appendString(std::vector<std::uint8_t>& bytes, const std::wstring& text)
-		{
-			static_assert(sizeof(wchar_t) == 2);
-			if (text.size() > 32767) throw std::length_error("Snapshot string is too long");
-			if (bytes.size() > maxSnapshotArchiveSize || maxSnapshotArchiveSize - bytes.size() < 4 ||
-				text.size() > (maxSnapshotArchiveSize - bytes.size() - 4) / 2)
-				throw std::length_error("Snapshot archive exceeds the size limit");
-			appendU32(bytes, static_cast<std::uint32_t>(text.size()));
-			for (const auto character : text)
-			{
-				const auto codeUnit = static_cast<std::uint16_t>(character);
-				bytes.push_back(static_cast<std::uint8_t>(codeUnit));
-				bytes.push_back(static_cast<std::uint8_t>(codeUnit >> 8));
-			}
-		}
-
-		std::vector<std::uint8_t> encodeSnapshot(const RegistrySnapshot& snapshot)
-		{
-			if (snapshot.keys.size() > maxSnapshotEntryCount)
-				throw std::length_error("Snapshot has too many keys");
-			std::vector<std::uint8_t> bytes(std::begin(snapshotMagic), std::end(snapshotMagic));
-			appendU32(bytes, static_cast<std::uint32_t>(snapshot.keys.size()));
-			const auto checkSize = [&] {
-				if (bytes.size() > maxSnapshotArchiveSize)
-					throw std::length_error("Snapshot archive exceeds the size limit");
-			};
-			for (const auto& [path, key] : snapshot.keys)
-			{
-				appendString(bytes, path);
-				checkSize();
-				if (key.children.size() > maxSnapshotEntryCount || key.values.size() > maxSnapshotEntryCount)
-					throw std::length_error("Snapshot key has too many entries");
-				appendU32(bytes, static_cast<std::uint32_t>(key.children.size()));
-				for (const auto& child : key.children)
-				{
-					appendString(bytes, child);
-					checkSize();
-				}
-				appendU32(bytes, static_cast<std::uint32_t>(key.values.size()));
-				for (const auto& [name, value] : key.values)
-				{
-					if (value.data.size() > (std::numeric_limits<std::uint32_t>::max)())
-						throw std::length_error("Snapshot value exceeds the size limit");
-					appendString(bytes, name);
-					checkSize();
-					if (bytes.size() > maxSnapshotArchiveSize - 8 ||
-						value.data.size() > maxSnapshotArchiveSize - bytes.size() - 8)
-						throw std::length_error("Snapshot archive exceeds the size limit");
-					appendU32(bytes, value.type);
-					appendU32(bytes, static_cast<std::uint32_t>(value.data.size()));
-					bytes.insert(bytes.end(), value.data.begin(), value.data.end());
-					checkSize();
-				}
-			}
-			checkSize();
-			return bytes;
-		}
-
-		class SnapshotReader
-		{
-		public:
-			explicit SnapshotReader(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
-			std::uint32_t u32()
-			{
-				if (bytes_.size() - offset_ < 4) throw std::invalid_argument("Truncated snapshot archive");
-				const auto value = dword(bytes_.data() + offset_);
-				offset_ += 4;
-				return value;
-			}
-			std::wstring string()
-			{
-				static_assert(sizeof(wchar_t) == 2);
-				const auto length = u32();
-				if (length > 32767 || static_cast<std::size_t>(length) > (bytes_.size() - offset_) / 2)
-					throw std::invalid_argument("Invalid snapshot string length");
-				std::wstring result;
-				result.reserve(length);
-				for (std::uint32_t index = 0; index < length; ++index)
-				{
-					const auto codeUnit = static_cast<std::uint16_t>(bytes_[offset_]) |
-						(static_cast<std::uint16_t>(bytes_[offset_ + 1]) << 8);
-					result.push_back(static_cast<wchar_t>(codeUnit));
-					offset_ += 2;
-				}
-				return result;
-			}
-			std::vector<std::uint8_t> data()
-			{
-				const auto length = u32();
-				if (static_cast<std::size_t>(length) > bytes_.size() - offset_)
-					throw std::invalid_argument("Invalid snapshot value length");
-				std::vector<std::uint8_t> result(bytes_.begin() + offset_, bytes_.begin() + offset_ + length);
-				offset_ += length;
-				return result;
-			}
-			bool atEnd() const { return offset_ == bytes_.size(); }
-			void skip(std::size_t length)
-			{
-				if (length > bytes_.size() - offset_) throw std::invalid_argument("Truncated snapshot archive");
-				offset_ += length;
-			}
-		private:
-			const std::vector<std::uint8_t>& bytes_;
-			std::size_t offset_ = 0;
-		};
-
-		RegistrySnapshot decodeSnapshot(const std::vector<std::uint8_t>& bytes)
-		{
-			if (bytes.size() < sizeof(snapshotMagic) + 4 || bytes.size() > maxSnapshotArchiveSize ||
-				!std::equal(std::begin(snapshotMagic), std::end(snapshotMagic), bytes.begin()))
-				throw std::invalid_argument("Invalid snapshot archive header or size");
-			SnapshotReader reader(bytes);
-			reader.skip(sizeof(snapshotMagic));
-			RegistrySnapshot snapshot;
-			const auto keyCount = reader.u32();
-			if (keyCount > maxSnapshotEntryCount) throw std::invalid_argument("Snapshot archive has too many keys");
-			for (std::uint32_t keyIndex = 0; keyIndex < keyCount; ++keyIndex)
-			{
-				const auto path = reader.string();
-				RegistryKeySnapshot key;
-				const auto childCount = reader.u32();
-				if (childCount > maxSnapshotEntryCount)
-					throw std::invalid_argument("Snapshot archive has too many child keys");
-				for (std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex)
-					if (!key.children.insert(reader.string()).second)
-						throw std::invalid_argument("Duplicate child in snapshot archive");
-				const auto valueCount = reader.u32();
-				if (valueCount > maxSnapshotEntryCount)
-					throw std::invalid_argument("Snapshot archive has too many values");
-				for (std::uint32_t valueIndex = 0; valueIndex < valueCount; ++valueIndex)
-				{
-					auto name = reader.string();
-					const auto type = reader.u32();
-					if (!key.values.emplace(std::move(name), RegistryValueSnapshot{type, reader.data()}).second)
-						throw std::invalid_argument("Duplicate value in snapshot archive");
-				}
-				if (!snapshot.keys.emplace(path, std::move(key)).second)
-					throw std::invalid_argument("Duplicate key in snapshot archive");
-			}
-			if (!reader.atEnd()) throw std::invalid_argument("Snapshot archive has trailing data");
-			return snapshot;
-		}
-
 		bool validItemList(const std::vector<std::uint8_t>& data)
 		{
 			std::size_t offset = 0;
@@ -849,19 +696,46 @@ namespace ShellBagCore
 					&root, transaction.get(), nullptr), "Open ShellBag transaction root");
 				keys.keys.emplace(L"", root);
 				const auto rootBefore = readSyntheticKey(root);
-				for (const auto& [path, state] : plan.before.keys)
+				RegistrySnapshot current;
+				std::vector<std::wstring> pending{L"BagMRU", L"Bags"};
+				while (!pending.empty())
 				{
+					const auto path = std::move(pending.back());
+					pending.pop_back();
 					HKEY key = nullptr;
 					const auto fullPath = rootPath + L"\\" + path;
 					check(RegOpenKeyTransactedW(HKEY_CURRENT_USER, fullPath.c_str(), 0, KEY_ALL_ACCESS,
 						&key, transaction.get(), nullptr), "Open ShellBag key in transaction");
 					keys.keys.emplace(path, key);
-					if (!matchesSnapshot(key, state)) throw std::runtime_error("ShellBag registry changed since the scan");
+					const auto state = readSyntheticKey(key);
+					RegistryKeySnapshot snapshotKey;
+					snapshotKey.children = state.children;
+					for (const auto& [name, value] : state.values)
+						snapshotKey.values.emplace(name, RegistryValueSnapshot{value.type, value.data});
+					for (const auto& child : state.children) pending.push_back(path + L"\\" + child);
+					current.keys.emplace(path, std::move(snapshotKey));
+				}
+				const auto rebased = rebaseRemovalPlan(plan, current);
+				for (const auto& path : plan.removedNodePaths)
+				{
+					const auto [parent, child] = splitRegistryPath(path);
+					if (std::find(plan.removedNodePaths.begin(), plan.removedNodePaths.end(), parent) != plan.removedNodePaths.end()) continue;
+					const auto& oldValues = plan.before.keys.at(parent).values;
+					const auto& newValues = current.keys.at(parent).values;
+					if (oldValues.at(L"MRUListEx") != newValues.at(L"MRUListEx"))
+						throw std::runtime_error("A selected node's parent index changed after backup");
 				}
 
 				constexpr wchar_t guard[] = L"__ShellBagCleanupTransactionGuard";
+				const auto mustGuard = [&](const std::wstring& path) {
+					if (path.empty() || isPathWithin(path, L"BagMRU") || path == L"Bags") return true;
+					for (const auto slot : rebased.removedBagSlots)
+						if (isPathWithin(path, L"Bags\\" + std::to_wstring(slot))) return true;
+					return false;
+				};
 				for (const auto& [path, key] : keys.keys)
 				{
+					if (!mustGuard(path)) continue;
 					const auto status = RegQueryValueExW(key, guard, nullptr, nullptr, nullptr, nullptr);
 					if (status == ERROR_SUCCESS) throw std::runtime_error("Transaction guard value already exists");
 					if (status != ERROR_FILE_NOT_FOUND) check(status, "Check transaction guard");
@@ -869,13 +743,13 @@ namespace ShellBagCore
 					check(RegDeleteValueW(key, guard), "Remove ShellBag transaction guard");
 				}
 				if (!(readSyntheticKey(root) == rootBefore)) throw std::runtime_error("ShellBag root changed during transaction");
-				for (const auto& [path, state] : plan.before.keys)
-					if (!matchesSnapshot(keys.keys.at(path), state))
+				for (const auto& [path, state] : current.keys)
+					if (mustGuard(path) && !matchesSnapshot(keys.keys.at(path), state))
 						throw std::runtime_error("ShellBag registry changed during transaction");
 
-				for (const auto& [path, after] : plan.after.keys)
+				for (const auto& [path, after] : rebased.after.keys)
 				{
-					const auto& before = plan.before.keys.at(path);
+					const auto& before = rebased.before.keys.at(path);
 					const auto key = keys.keys.at(path);
 					for (const auto& [name, value] : before.values)
 						if (!after.values.contains(name)) check(RegDeleteValueW(key, name.c_str()), "Delete ShellBag value");
@@ -890,8 +764,8 @@ namespace ShellBagCore
 					}
 				}
 				std::vector<std::wstring> removed;
-				for (const auto& [path, state] : plan.before.keys)
-					if (!plan.after.keys.contains(path)) removed.push_back(path);
+				for (const auto& [path, state] : rebased.before.keys)
+					if (!rebased.after.keys.contains(path)) removed.push_back(path);
 				std::sort(removed.begin(), removed.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
 				for (const auto& path : removed)
 				{
@@ -919,6 +793,71 @@ namespace ShellBagCore
 				std::rethrow_exception(error);
 			}
 		}
+	}
+
+	RemovalPlan rebaseRemovalPlan(const RemovalPlan& plan, const RegistrySnapshot& current)
+	{
+		validatePlan(plan);
+		const auto requireSameKey = [&](const std::wstring& path) {
+			const auto oldKey = plan.before.keys.find(path);
+			const auto newKey = current.keys.find(path);
+			if (oldKey == plan.before.keys.end() || newKey == current.keys.end() || oldKey->second != newKey->second)
+				throw std::runtime_error("A selected node or its Bags slot changed since the scan");
+		};
+		for (const auto& selected : plan.removedNodePaths)
+		{
+			requireSameKey(selected);
+			for (auto path = selected; path != L"BagMRU";)
+			{
+				const auto [parent, child] = splitRegistryPath(path);
+				const auto oldParent = plan.before.keys.find(parent);
+				const auto newParent = current.keys.find(parent);
+				if (oldParent == plan.before.keys.end() || newParent == current.keys.end())
+					throw std::runtime_error("A selected node's ancestor changed since the scan");
+				const auto oldValue = oldParent->second.values.find(child);
+				const auto newValue = newParent->second.values.find(child);
+				if (oldValue == oldParent->second.values.end() || newValue == newParent->second.values.end() ||
+					oldValue->second != newValue->second || !newParent->second.children.contains(child))
+					throw std::runtime_error("A selected node's identity changed since the scan");
+				path = parent;
+			}
+		}
+		for (const auto slot : plan.removedBagSlots)
+		{
+			const auto slotPath = L"Bags\\" + std::to_wstring(slot);
+			for (const auto& [path, key] : plan.before.keys)
+				if (isPathWithin(path, slotPath)) requireSameKey(path);
+		}
+		const auto rebased = planSelectedRemoval(current, plan.removedNodePaths);
+		if (rebased.removedBagSlots != plan.removedBagSlots)
+			throw std::runtime_error("The selected nodes' Bags slot references changed since the scan");
+		return rebased;
+	}
+
+	bool removalResultMatches(const RemovalPlan& plan, const RegistrySnapshot& current)
+	{
+		for (const auto& path : plan.removedNodePaths)
+		{
+			if (current.keys.contains(path)) return false;
+			const auto [parent, child] = splitRegistryPath(path);
+			const auto expectedParent = plan.after.keys.find(parent);
+			if (expectedParent == plan.after.keys.end()) continue;
+			const auto actualParent = current.keys.find(parent);
+			if (actualParent == current.keys.end() || actualParent->second.children.contains(child) ||
+				actualParent->second.values.contains(child)) return false;
+			const auto expectedMru = expectedParent->second.values.find(L"MRUListEx");
+			const auto actualMru = actualParent->second.values.find(L"MRUListEx");
+			if (expectedMru == expectedParent->second.values.end() || actualMru == actualParent->second.values.end() ||
+				expectedMru->second != actualMru->second) return false;
+		}
+		const auto bags = current.keys.find(L"Bags");
+		if (bags == current.keys.end()) return false;
+		for (const auto slot : plan.removedBagSlots)
+		{
+			const auto name = std::to_wstring(slot);
+			if (bags->second.children.contains(name) || current.keys.contains(L"Bags\\" + name)) return false;
+		}
+		return true;
 	}
 
 	struct SyntheticRegistryFixture::Impl
@@ -1168,7 +1107,7 @@ namespace ShellBagCore
 		}
 	}
 
-	void SyntheticRegistryFixture::applyPlan(const RemovalPlan& plan, const std::wstring& backupPath,
+	void SyntheticRegistryFixture::applyPlan(const RemovalPlan& plan,
 		bool failBeforeCommit, const std::function<void()>& beforeCommit)
 	{
 		if (impl_->used) throw std::logic_error("Synthetic fixture is single-use");
@@ -1221,16 +1160,10 @@ namespace ShellBagCore
 			return snapshot;
 		};
 
-		const auto current = captureFixture();
-		if (current != plan.before) throw std::runtime_error("Removal plan is stale for synthetic registry");
-		validatePlan(plan);
-
-		writeVerifiedSnapshotBackup(plan.before, backupPath);
-		if (captureFixture() != plan.before)
-			throw std::runtime_error("Synthetic registry changed after backup; refusing to apply removal plan");
-		applyTransactionalPlan(impl_->rootName, plan, failBeforeCommit, beforeCommit);
+		const auto currentPlan = rebaseRemovalPlan(plan, captureFixture());
+		applyTransactionalPlan(impl_->rootName, currentPlan, failBeforeCommit, beforeCommit);
 		impl_->used = true;
-		if (captureFixture() != plan.after)
+		if (!removalResultMatches(currentPlan, captureFixture()))
 			throw std::runtime_error("Synthetic registry differs from the committed removal plan");
 	}
 
@@ -1466,100 +1399,15 @@ namespace ShellBagCore
 		return snapshot;
 	}
 
-	void writeVerifiedSnapshotBackup(const RegistrySnapshot& snapshot, const std::wstring& filePath)
+	void applyCurrentUserRemoval(const RemovalPlan& plan)
 	{
-		if (filePath.empty()) throw std::invalid_argument("Snapshot backup path is empty");
-		const auto bytes = encodeSnapshot(snapshot);
-		const auto file = CreateFileW(filePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
-		if (file == INVALID_HANDLE_VALUE)
-			throw std::system_error(GetLastError(), std::system_category(), "Create snapshot backup");
-		try
-		{
-			std::size_t offset = 0;
-			while (offset < bytes.size())
-			{
-				const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset,
-					(std::numeric_limits<DWORD>::max)()));
-				DWORD written = 0;
-				if (!WriteFile(file, bytes.data() + offset, count, &written, nullptr))
-					throw std::system_error(GetLastError(), std::system_category(), "Write snapshot backup");
-				if (written == 0) throw std::runtime_error("Snapshot backup write made no progress");
-				offset += written;
-			}
-			if (!FlushFileBuffers(file))
-				throw std::system_error(GetLastError(), std::system_category(), "Flush snapshot backup");
-		}
-		catch (...)
-		{
-			CloseHandle(file);
-			throw;
-		}
-		if (!CloseHandle(file))
-			throw std::system_error(GetLastError(), std::system_category(), "Close snapshot backup");
-		if (readSnapshotBackup(filePath) != snapshot)
-			throw std::runtime_error("Snapshot backup read-back verification failed");
-	}
-
-	RegistrySnapshot readSnapshotBackup(const std::wstring& filePath)
-	{
-		if (filePath.empty()) throw std::invalid_argument("Snapshot backup path is empty");
-		HANDLE file = CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-		if (file == INVALID_HANDLE_VALUE)
-			throw std::system_error(GetLastError(), std::system_category(), "Open snapshot backup");
-		try
-		{
-			LARGE_INTEGER size{};
-			if (!GetFileSizeEx(file, &size))
-				throw std::system_error(GetLastError(), std::system_category(), "Get snapshot backup size");
-			if (size.QuadPart < 12 || size.QuadPart > static_cast<LONGLONG>(maxSnapshotArchiveSize))
-				throw std::invalid_argument("Snapshot backup size is invalid");
-			std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
-			std::size_t offset = 0;
-			while (offset < bytes.size())
-			{
-				const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset,
-					(std::numeric_limits<DWORD>::max)()));
-				DWORD read = 0;
-				if (!ReadFile(file, bytes.data() + offset, count, &read, nullptr))
-					throw std::system_error(GetLastError(), std::system_category(), "Read snapshot backup");
-				if (read == 0) throw std::runtime_error("Snapshot backup read ended prematurely");
-				offset += read;
-			}
-			const auto closeSucceeded = CloseHandle(file);
-			const auto closeError = closeSucceeded ? ERROR_SUCCESS : GetLastError();
-			file = INVALID_HANDLE_VALUE;
-			if (!closeSucceeded)
-				throw std::system_error(closeError, std::system_category(), "Close snapshot backup");
-			return decodeSnapshot(bytes);
-		}
-		catch (...)
-		{
-			if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-			throw;
-		}
-	}
-
-	void verifyCurrentUserSnapshot(const RegistrySnapshot& expected)
-	{
-		if (captureCurrentUserSnapshot() != expected)
-			throw std::runtime_error("ShellBag registry changed since the snapshot; stop before applying changes");
-	}
-
-	void applyCurrentUserRemoval(const RemovalPlan& plan, const std::wstring& backupPath,
-		const std::wstring& regBackupDirectory)
-	{
-		validatePlan(plan);
-		verifyCurrentUserSnapshot(plan.before);
-		writeVerifiedSnapshotBackup(plan.before, backupPath);
-		exportCurrentUserBackup(regBackupDirectory);
-		verifyCurrentUserSnapshot(plan.before);
+		(void)rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
+		const auto currentPlan = rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
 		const std::wstring rootPath(shellPath, std::size(shellPath) - 2);
-		applyTransactionalPlan(rootPath, plan, false, {});
+		applyTransactionalPlan(rootPath, currentPlan, false, {});
 		try
 		{
-			if (captureCurrentUserSnapshot() != plan.after)
+			if (!removalResultMatches(currentPlan, captureCurrentUserSnapshot()))
 				throw std::runtime_error("the committed registry differs from the removal plan");
 		}
 		catch (const std::exception& error)

@@ -132,20 +132,8 @@ namespace
 			RegCloseKey(key);
 			return status == ERROR_SUCCESS && RegDeleteKeyW(HKEY_CURRENT_USER, ownedRoot.c_str()) == ERROR_SUCCESS;
 		};
-		std::wstring backupDirectory;
-		std::wstring rollbackBackupPath;
-		std::wstring commitBackupPath;
 		try
 		{
-			wchar_t tempPath[MAX_PATH]{};
-			wchar_t uniquePath[MAX_PATH]{};
-			if (GetTempPathW(MAX_PATH, tempPath) == 0 || !GetTempFileNameW(tempPath, L"sbc", 0, uniquePath))
-				throw std::system_error(GetLastError(), std::system_category(), "Create synthetic backup test path");
-			if (!DeleteFileW(uniquePath) || !CreateDirectoryW(uniquePath, nullptr))
-				throw std::system_error(GetLastError(), std::system_category(), "Create synthetic backup test directory");
-			backupDirectory = uniquePath;
-			rollbackBackupPath = backupDirectory + L"\\rollback.snapshot";
-			commitBackupPath = backupDirectory + L"\\commit.snapshot";
 			{
 				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
 				created.push_back(root);
@@ -241,16 +229,13 @@ namespace
 				const auto staleState = testSnapshot(root);
 				try
 				{
-					fixture.applyPlan(plan, rollbackBackupPath);
+					fixture.applyPlan(plan);
 					std::cerr << "FAIL: planned synthetic apply accepted stale state\n";
 					++failures;
 				}
-				catch (const std::runtime_error& error)
-				{
-					if (std::string(error.what()).find("stale") == std::string::npos) throw;
-				}
-				if (testSnapshot(root) != staleState || GetFileAttributesW(rollbackBackupPath.c_str()) != INVALID_FILE_ATTRIBUTES)
-				{ std::cerr << "FAIL: stale plan changed state or created a backup\n"; ++failures; }
+				catch (const std::invalid_argument&) {}
+				if (testSnapshot(root) != staleState)
+				{ std::cerr << "FAIL: stale plan changed state\n"; ++failures; }
 				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\BagMRU\\1").c_str(), 0,
 					KEY_SET_VALUE, &key), "Reopen stale plan test key");
 				const auto staleDelete = RegDeleteValueW(key, L"StalePlanTest");
@@ -260,29 +245,14 @@ namespace
 				tamperedPlan.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data[0] ^= 1;
 				try
 				{
-					fixture.applyPlan(tamperedPlan, rollbackBackupPath);
+					fixture.applyPlan(tamperedPlan);
 					std::cerr << "FAIL: planned synthetic apply accepted a tampered plan\n";
 					++failures;
 				}
 				catch (const std::invalid_argument&) {}
-				if (GetFileAttributesW(rollbackBackupPath.c_str()) != INVALID_FILE_ATTRIBUTES)
-				{ std::cerr << "FAIL: invalid plan created a backup\n"; ++failures; }
-				writeVerifiedSnapshotBackup(plan.before, rollbackBackupPath);
-				try
-				{
-					fixture.applyPlan(plan, rollbackBackupPath);
-					std::cerr << "FAIL: planned synthetic apply accepted an existing backup\n";
-					++failures;
-				}
-				catch (const std::system_error& error)
-				{
-					if (error.code().value() != ERROR_FILE_EXISTS && error.code().value() != ERROR_ALREADY_EXISTS) throw;
-				}
-				if (testSnapshot(root) != original || readSnapshotBackup(rollbackBackupPath) != plan.before)
-				{ std::cerr << "FAIL: existing backup or fixture was changed\n"; ++failures; }
-				if (!DeleteFileW(rollbackBackupPath.c_str()))
-					throw std::system_error(GetLastError(), std::system_category(), "Remove existing test backup");
-				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\7").c_str(), 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key),
+				if (testSnapshot(root) != original)
+				{ std::cerr << "FAIL: invalid plan changed fixture\n"; ++failures; }
+				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\6").c_str(), 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key),
 					"Open guard collision test key");
 				const auto guardSet = RegSetValueExW(key, L"__ShellBagCleanupTransactionGuard", 0, REG_BINARY, &unknown, 1);
 				RegCloseKey(key);
@@ -291,7 +261,7 @@ namespace
 				const auto guardPlan = planSelectedRemoval(coreSnapshot(guardState), {L"BagMRU\\0", L"BagMRU\\0\\3"});
 				try
 				{
-					fixture.applyPlan(guardPlan, rollbackBackupPath);
+					fixture.applyPlan(guardPlan);
 					std::cerr << "FAIL: planned synthetic apply accepted a guard collision\n";
 					++failures;
 				}
@@ -299,9 +269,9 @@ namespace
 				{
 					if (std::string(error.what()).find("Transaction guard value already exists") == std::string::npos) throw;
 				}
-				if (testSnapshot(root) != guardState || readSnapshotBackup(rollbackBackupPath) != guardPlan.before)
-				{ std::cerr << "FAIL: guard collision changed the fixture or backup\n"; ++failures; }
-				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\7").c_str(), 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key),
+				if (testSnapshot(root) != guardState)
+				{ std::cerr << "FAIL: guard collision changed the fixture\n"; ++failures; }
+				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\6").c_str(), 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key),
 					"Reopen guard collision test key");
 				BYTE savedGuard = 0;
 				DWORD guardType = 0, guardSize = sizeof(savedGuard);
@@ -312,11 +282,9 @@ namespace
 				registryCheck(guardDelete, "Remove guard collision");
 				if (guardType != REG_BINARY || guardSize != 1 || savedGuard != unknown)
 				{ std::cerr << "FAIL: guard collision value was changed\n"; ++failures; }
-				if (!DeleteFileW(rollbackBackupPath.c_str()))
-					throw std::system_error(GetLastError(), std::system_category(), "Remove guard collision backup");
 				try
 				{
-					fixture.applyPlan(plan, rollbackBackupPath, true);
+					fixture.applyPlan(plan, true);
 					std::cerr << "FAIL: planned synthetic apply ignored injected failure\n";
 					++failures;
 				}
@@ -325,11 +293,9 @@ namespace
 				{
 					if (std::string(error.what()).find("Injected failure") == std::string::npos) throw;
 				}
-				if (testSnapshot(root) != original || readSnapshotBackup(rollbackBackupPath) != plan.before)
-				{ std::cerr << "FAIL: planned synthetic rollback or verified backup\n"; ++failures; }
-				if (!DeleteFileW(rollbackBackupPath.c_str()))
-					throw std::system_error(GetLastError(), std::system_category(), "Remove rollback test backup");
-				fixture.applyPlan(plan, commitBackupPath);
+				if (testSnapshot(root) != original)
+				{ std::cerr << "FAIL: planned synthetic rollback\n"; ++failures; }
+				fixture.applyPlan(plan);
 				const auto after = testSnapshot(root);
 				auto exact = original;
 				exact.erase(L"BagMRU\\0");
@@ -354,13 +320,78 @@ namespace
 					std::cerr << "FAIL: synthetic committed state\n";
 					++failures;
 				}
-				if (readSnapshotBackup(commitBackupPath) != plan.before)
-				{ std::cerr << "FAIL: planned synthetic apply backup mismatch\n"; ++failures; }
 				try { fixture.deleteSelected({L"BagMRU\\1"}); std::cerr << "FAIL: fixture reused\n"; ++failures; }
 				catch (const std::logic_error&) {}
 				if (testSnapshot(root) != after) { std::cerr << "FAIL: reused fixture changed state\n"; ++failures; }
 			}
 			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove first owned synthetic fixture failed");
+			created.clear();
+			{
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				created.push_back(root);
+				const auto original = coreSnapshot(testSnapshot(root));
+				const auto plan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3"});
+				HKEY key = nullptr;
+				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\BagMRU").c_str(), 0, KEY_SET_VALUE, &key), "Open rebase MRU");
+				const BYTE mru[] = {1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255};
+				const auto mruStatus = RegSetValueExW(key, L"MRUListEx", 0, REG_BINARY, mru, sizeof(mru));
+				RegCloseKey(key);
+				registryCheck(mruStatus, "Change unrelated parent order");
+				registryCheck(RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\7").c_str(), 0, KEY_SET_VALUE, &key), "Open unrelated Bags key");
+				const BYTE value = 42;
+				const auto valueStatus = RegSetValueExW(key, L"Unrelated", 0, REG_BINARY, &value, 1);
+				RegCloseKey(key);
+				registryCheck(valueStatus, "Change unrelated Bags key");
+				const auto before = coreSnapshot(testSnapshot(root));
+				const auto expected = rebaseRemovalPlan(plan, before);
+				fixture.applyPlan(plan);
+				if (coreSnapshot(testSnapshot(root)) != expected.after)
+				{ std::cerr << "FAIL: rebased transaction did not preserve unrelated changes\n"; ++failures; }
+			}
+			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove rebased synthetic fixture failed");
+			created.clear();
+			{
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				created.push_back(root);
+				const auto original = coreSnapshot(testSnapshot(root));
+				const auto plan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3"});
+				const auto done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+				if (!done) throw std::system_error(GetLastError(), std::system_category(), "Create unrelated write event");
+				std::thread writer;
+				LSTATUS writerStatus = ERROR_GEN_FAILURE;
+				DWORD waitStatus = WAIT_FAILED;
+				try
+				{
+					fixture.applyPlan(plan, false, [&] {
+						writer = std::thread([&] {
+							HKEY key = nullptr;
+							writerStatus = RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\Bags\\7").c_str(), 0, KEY_SET_VALUE, &key);
+							if (writerStatus == ERROR_SUCCESS)
+							{
+								const BYTE value = 99;
+								writerStatus = RegSetValueExW(key, L"Concurrent", 0, REG_BINARY, &value, 1);
+								RegCloseKey(key);
+							}
+							SetEvent(done);
+						});
+						waitStatus = WaitForSingleObject(done, 1000);
+					});
+				}
+				catch (...)
+				{
+					if (writer.joinable()) writer.join();
+					CloseHandle(done);
+					throw;
+				}
+				if (writer.joinable()) writer.join();
+				CloseHandle(done);
+				auto expected = plan.after;
+				expected.keys.at(L"Bags\\7").values.emplace(L"Concurrent", RegistryValueSnapshot{REG_BINARY, {99}});
+				if (waitStatus != WAIT_OBJECT_0 || writerStatus != ERROR_SUCCESS ||
+					coreSnapshot(testSnapshot(root)) != expected)
+				{ std::cerr << "FAIL: concurrent unrelated Bags write was blocked or lost\n"; ++failures; }
+			}
+			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove unrelated-write synthetic fixture failed");
 			created.clear();
 			{
 				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
@@ -377,14 +408,15 @@ namespace
 				try
 				{
 					const auto plan = planSelectedRemoval(coreSnapshot(original), {L"BagMRU\\0", L"BagMRU\\0\\3"});
-					fixture.applyPlan(plan, rollbackBackupPath, false, [&] {
+					fixture.applyPlan(plan, false, [&] {
 						writer = std::thread([&] {
 							HKEY key = nullptr;
 							writerStatus = RegOpenKeyExW(HKEY_CURRENT_USER, (root + L"\\BagMRU\\1").c_str(), 0, KEY_SET_VALUE, &key);
 							if (writerStatus == ERROR_SUCCESS)
 							{
-								const BYTE value = 42;
-								writerStatus = RegSetValueExW(key, L"Concurrent", 0, REG_BINARY, &value, 1);
+								const DWORD value = 6;
+								writerStatus = RegSetValueExW(key, L"NodeSlot", 0, REG_DWORD,
+									reinterpret_cast<const BYTE*>(&value), sizeof(value));
 								RegCloseKey(key);
 							}
 							SetEvent(done);
@@ -432,7 +464,7 @@ namespace
 					expected.at(L"Bags").children.erase(L"6");
 				}
 				if (writerStatus == ERROR_SUCCESS)
-					expected.at(L"BagMRU\\1").values.emplace(L"Concurrent", TestValue{REG_BINARY, {42}});
+					expected.at(L"BagMRU\\1").values.at(L"NodeSlot") = TestValue{REG_DWORD, {6, 0, 0, 0}};
 				if (testSnapshot(root) != expected)
 				{ std::cerr << "FAIL: concurrent transaction lost or partially changed data\n"; ++failures; }
 			}
@@ -447,11 +479,6 @@ namespace
 		}
 		for (const auto& ownedRoot : created)
 			if (!removeOwnedRoot(ownedRoot)) { std::cerr << "FAIL: remove owned synthetic key\n"; ++failures; }
-		for (const auto& path : {rollbackBackupPath, commitBackupPath})
-			if (!path.empty() && !DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-			{ std::cerr << "FAIL: remove synthetic backup test file\n"; ++failures; }
-		if (!backupDirectory.empty() && !RemoveDirectoryW(backupDirectory.c_str()))
-		{ std::cerr << "FAIL: remove synthetic backup test directory\n"; ++failures; }
 	}
 
 	void checkItem(const char* name, const std::vector<std::uint8_t>& data, bool expected)
@@ -662,6 +689,47 @@ namespace
 			++failures;
 		}
 
+		auto unrelated = original;
+		unrelated.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data = {99};
+		unrelated.keys.at(L"BagMRU").values.at(L"MRUListEx").data = encodeTestMru({1, 2, 0});
+		unrelated.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {7, 8, 9};
+		const auto rebased = rebaseRemovalPlan(plan, unrelated);
+		if (rebased.before != unrelated || rebased.after.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data != std::vector<std::uint8_t>{99} ||
+			rebased.after.keys.at(L"BagMRU").values.at(L"MRUListEx").data != encodeTestMru({1, 2}) ||
+			rebased.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data != std::vector<std::uint8_t>{7, 8, 9} ||
+			!removalResultMatches(rebased, rebased.after))
+		{
+			std::cerr << "FAIL: rebase preserves unrelated changes and recomputes parent MRU\n";
+			++failures;
+		}
+		auto result = rebased.after;
+		result.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data = {100};
+		if (!removalResultMatches(rebased, result))
+		{ std::cerr << "FAIL: unrelated post-commit change rejected\n"; ++failures; }
+		result.keys.at(L"BagMRU").values.at(L"MRUListEx").data = encodeTestMru({2, 1});
+		if (removalResultMatches(rebased, result))
+		{ std::cerr << "FAIL: changed post-commit parent MRU accepted\n"; ++failures; }
+
+		const auto rejectsRebase = [&](const char* name, const RegistrySnapshot& changed) {
+			try { (void)rebaseRemovalPlan(plan, changed); std::cerr << "FAIL: rebase accepted " << name << '\n'; ++failures; }
+			catch (const std::exception&) {}
+		};
+		auto changed = original;
+		changed.keys.at(L"BagMRU").values.at(L"0").data[2] ^= 1;
+		rejectsRebase("changed ancestor identity", changed);
+		changed = original;
+		changed.keys.at(L"BagMRU\\0\\3").values.at(L"NodeSlot").data[0] = 7;
+		rejectsRebase("changed selected slot", changed);
+		changed = original;
+		changed.keys.at(L"BagMRU\\0\\3").children.insert(L"4");
+		rejectsRebase("new selected descendant", changed);
+		changed = original;
+		changed.keys.at(L"Bags\\6\\Shell").values.at(L"Mode").data[0] ^= 1;
+		rejectsRebase("changed target Bags", changed);
+		changed = original;
+		changed.keys.at(L"BagMRU\\1").values.at(L"NodeSlot").data[0] = 6;
+		rejectsRebase("new reference to target slot", changed);
+
 		const auto rejects = [&](const char* name, RegistrySnapshot invalid,
 			const std::vector<std::wstring>& paths)
 		{
@@ -703,78 +771,6 @@ namespace
 		malformed = original;
 		malformed.keys.at(L"BagMRU\\2").values.erase(L"NodeSlot");
 		rejects("unreferenced Bags slot", malformed, {L"BagMRU\\2"});
-	}
-
-	void testSnapshotBackup()
-	{
-		using namespace ShellBagCore;
-		wchar_t tempPath[MAX_PATH]{};
-		wchar_t uniquePath[MAX_PATH]{};
-		if (GetTempPathW(MAX_PATH, tempPath) == 0 || !GetTempFileNameW(tempPath, L"sbc", 0, uniquePath))
-			throw std::system_error(GetLastError(), std::system_category(), "Create snapshot test path");
-		if (!DeleteFileW(uniquePath) || !CreateDirectoryW(uniquePath, nullptr))
-			throw std::system_error(GetLastError(), std::system_category(), "Create snapshot test directory");
-		const std::wstring directory(uniquePath);
-		const auto backupPath = directory + L"\\snapshot.bin";
-		const auto truncatedPath = directory + L"\\truncated.bin";
-		const auto trailingPath = directory + L"\\trailing.bin";
-		const auto cleanup = [&] {
-			for (const auto& path : {backupPath, truncatedPath, trailingPath})
-				if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-				{ std::cerr << "FAIL: remove snapshot test file\n"; ++failures; }
-			if (!RemoveDirectoryW(directory.c_str()) && GetLastError() != ERROR_PATH_NOT_FOUND)
-			{ std::cerr << "FAIL: remove snapshot test directory\n"; ++failures; }
-		};
-		try
-		{
-			const auto snapshot = makeRemovalSnapshot();
-			writeVerifiedSnapshotBackup(snapshot, backupPath);
-			if (readSnapshotBackup(backupPath) != snapshot)
-			{
-				std::cerr << "FAIL: snapshot backup round-trip mismatch\n";
-				++failures;
-			}
-			try
-			{
-				writeVerifiedSnapshotBackup(snapshot, backupPath);
-				std::cerr << "FAIL: snapshot backup overwrote an existing file\n";
-				++failures;
-			}
-			catch (const std::system_error& error)
-			{
-				if (error.code().value() != ERROR_FILE_EXISTS && error.code().value() != ERROR_ALREADY_EXISTS)
-					throw;
-			}
-			const auto writeMalformed = [](const std::wstring& path, const std::vector<std::uint8_t>& bytes) {
-				const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-				if (file == INVALID_HANDLE_VALUE)
-					throw std::system_error(GetLastError(), std::system_category(), "Create malformed snapshot test file");
-				DWORD written = 0;
-				const auto writeOk = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-				const auto closeOk = CloseHandle(file);
-				if (!writeOk || written != static_cast<DWORD>(bytes.size()) || !closeOk)
-					throw std::system_error(GetLastError(), std::system_category(), "Write malformed snapshot test file");
-			};
-			const auto rejected = [&](const std::wstring& path, const char* description) {
-				try
-				{
-					(void)readSnapshotBackup(path);
-					std::cerr << "FAIL: " << description << " was accepted\n";
-					++failures;
-				}
-				catch (const std::invalid_argument&) {}
-			};
-			writeMalformed(truncatedPath, {'S', 'B', 'C', 'S', 'N', 'A', 'P', 1, 1, 0, 0, 0});
-			rejected(truncatedPath, "truncated snapshot backup");
-			writeMalformed(trailingPath, {'S', 'B', 'C', 'S', 'N', 'A', 'P', 1, 0, 0, 0, 0, 42});
-			rejected(trailingPath, "snapshot backup with trailing data");
-		}
-		catch (const std::exception& error)
-		{
-			std::cerr << "FAIL: snapshot backup test: " << error.what() << '\n';
-			++failures;
-		}
-		cleanup();
 	}
 
 	void checkProbe(const char* name, const std::wstring& path, ShellBagCore::FolderProbeStatus expected)
@@ -946,7 +942,6 @@ int main(int argc, char* argv[])
 	testRemovalPlan();
 	const bool pure = argc == 2 && std::string_view(argv[1]) == "--pure";
 	const bool synthetic = argc == 2 && std::string_view(argv[1]) == "--synthetic";
-	testSnapshotBackup();
 	if (synthetic) testSyntheticTransaction();
 	if (!pure && !synthetic) testFolderProbe();
 

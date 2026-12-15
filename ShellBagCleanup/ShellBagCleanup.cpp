@@ -3,7 +3,6 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QDateTime>
-#include <QtCore/QFileInfo>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUuid>
 #include <QtWidgets/QDialog>
@@ -144,8 +143,6 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
     connect(ui->removeSelectionButton, &QPushButton::clicked, this, [this, updateSelection]() {
         if (!scanResult || !scanSnapshot) return;
         bool applyStarted = false;
-        QString backupPath;
-        QString regBackupDirectory;
         const auto invalidateScan = [this, updateSelection]() {
             scanSnapshot.reset();
             scanResult.reset();
@@ -155,12 +152,12 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             ui->summaryLabel->setText(tr("Results invalidated. Rescan before removing anything."));
             updateSelection();
         };
-        const auto reportFailure = [this, &applyStarted, &backupPath, &regBackupDirectory, &invalidateScan](const QString &reason) {
+        const auto reportFailure = [this, &applyStarted, &invalidateScan](const QString &reason) {
             unsetCursor();
             invalidateScan();
             const auto outcome = applyStarted
-                ? tr("Removal failed or could not be verified. Registry changes may have committed. Partial or complete backups may exist at:\nSnapshot: %1\nREG directory: %2\nDo not assume that nothing changed.").arg(backupPath, regBackupDirectory)
-                : tr("Removal was not started; no registry changes or removal backup were made by this attempt.");
+                ? tr("Removal failed or could not be verified. Registry changes may have committed. This operation does not create backups; do not assume that nothing changed.")
+                : tr("Removal was not started; no registry changes were made by this attempt.");
             QMessageBox::critical(this, tr("Removal failed; rescan required"),
                 outcome + tr("\n\n%1\n\nRescan before another removal.").arg(reason));
         };
@@ -201,30 +198,17 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             lines << QString() << tr("Removed Bag slots:");
             for (const auto slot : plan.removedBagSlots) lines << tr("  Bags\\%1").arg(slot);
 
-            const auto suggested = QDir::home().filePath(QStringLiteral("ShellBagBackup-%1-%2.sbcsnap")
-                .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")),
-                    QUuid::createUuid().toString(QUuid::WithoutBraces)));
-            backupPath = QFileDialog::getSaveFileName(this, tr("Choose a NEW backup file"), suggested,
-                tr("ShellBag snapshot (*.sbcsnap);;All files (*)"), nullptr, QFileDialog::DontConfirmOverwrite);
-            if (backupPath.isEmpty()) return;
-            backupPath = QDir::toNativeSeparators(backupPath);
-            if (QFileInfo::exists(backupPath))
-                throw std::runtime_error("The backup path already exists. Choose a new file; existing files are never overwritten.");
-            regBackupDirectory = backupPath + QStringLiteral(".reg-backup");
-            if (QFileInfo::exists(regBackupDirectory))
-                throw std::runtime_error("The REG backup directory already exists. Choose a different snapshot path.");
-
             QDialog dialog(this);
             dialog.setWindowTitle(tr("Confirm removal"));
             dialog.resize(850, 650);
             auto *layout = new QVBoxLayout(&dialog);
             auto *warning = new QLabel(tr("EXPERIMENTAL: use only in Windows Sandbox or a disposable test account. "
                 "This permanently removes the listed registry data and its folder view settings. "
-                "There is no automatic restore. The REG backups can be imported manually, but importing merges data and may overwrite newer settings or leave conflicts. "
-                "The exports are not atomic or content-verified and do not preserve key permissions. "
+                "Unrelated changes may be preserved and the parent MRU order recalculated from current data. "
+                "No backup is created by this operation. Use Export backup... first if you want REG backups; both files should be kept together. "
+                "Manual REG import merges data and may overwrite newer settings or leave conflicts; there is no automatic restore. "
                 "Slot capacity recovery is not guaranteed. A commit may complete even if a later verification fails. "
-                "A verified snapshot and REG exports will be created at the paths below; protect them because they contain private folder data.\n\nSnapshot: %1\nREG directory: %2")
-                .arg(backupPath, regBackupDirectory), &dialog);
+                "Exports are not an atomic snapshot and do not preserve key permissions. Use only in Windows Sandbox or a disposable test account."), &dialog);
             warning->setWordWrap(true);
             layout->addWidget(warning);
             auto *details = new QPlainTextEdit(&dialog);
@@ -250,13 +234,13 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     throw std::runtime_error("An automatically selected folder is no longer confirmed missing; removal was stopped.");
             }
             applyStarted = true;
-            ShellBagCore::applyCurrentUserRemoval(plan, backupPath.toStdWString(), regBackupDirectory.toStdWString());
+            ShellBagCore::applyCurrentUserRemoval(plan);
             unsetCursor();
             invalidateScan();
             QMessageBox::information(this, tr("Removal completed"),
-                tr("The confirmed removal completed.\nSnapshot: %1\nREG directory: %2\n\n"
-                   "The REG files can be imported manually, but may conflict with newer settings. There is no automatic restore. Rescan before another removal.")
-                    .arg(backupPath, regBackupDirectory));
+                tr("The confirmed removal completed. No backup was created by this operation.\n\n"
+                   "If you exported REG backups separately, they can be imported manually but may conflict with newer settings. "
+                   "There is no automatic restore. Rescan before another removal."));
         }
         catch (const std::exception &error)
         {
