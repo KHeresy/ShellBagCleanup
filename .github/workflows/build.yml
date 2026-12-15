@@ -1,0 +1,94 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.12.1
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          dir: C:/Qt
+          cache: true
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@master
+
+      - name: Download and set up QtMsBuild
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://download.qt.io/official_releases/vsaddin/3.5.0/qt-vsaddin-msbuild-3.5.0.zip'
+          $zipPath = Join-Path $env:RUNNER_TEMP 'qt-msbuild.zip'
+          $qtMsBuild = Join-Path $env:GITHUB_WORKSPACE 'ShellBagCleanup\QtMsBuild'
+
+          curl.exe -fL $url -o $zipPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download QtMsBuild (curl exit code $LASTEXITCODE)."
+          }
+          Expand-Archive -Path $zipPath -DestinationPath $qtMsBuild -Force
+          if (-not (Test-Path (Join-Path $qtMsBuild 'qt.targets'))) {
+            throw "QtMsBuild files were not found at $qtMsBuild."
+          }
+
+      - name: Build solution
+        shell: pwsh
+        run: |
+          $qtDir = $env:QT_ROOT_DIR
+          $qtMsBuild = Join-Path $env:GITHUB_WORKSPACE 'ShellBagCleanup\QtMsBuild'
+          if (-not $qtDir -or -not (Test-Path $qtDir)) {
+            throw "Qt installation directory was not provided by install-qt-action: $qtDir"
+          }
+
+          & msbuild.exe ShellBagCleanup.slnx /m `
+            /p:Configuration=Release /p:Platform=x64 `
+            "/p:QtInstallDir=$qtDir" "/p:QtMsBuild=$qtMsBuild"
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Build core tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildDir = Join-Path $env:GITHUB_WORKSPACE 'build'
+          New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+          $arguments = @(
+            '/nologo', '/EHsc', '/std:c++23', '/Zc:__cplusplus', '/W4', '/utf-8',
+            'ShellBagCoreTests\ShellBagCoreTests.cpp', 'ShellBagCore\ShellBagCore.cpp',
+            "/Fe:$(Join-Path $buildDir 'ShellBagCoreTests.exe')",
+            '/link', 'Advapi32.lib', 'Shell32.lib', 'Ole32.lib')
+          & cl.exe @arguments
+          if ($LASTEXITCODE -ne 0) {
+            throw "Core test build failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Run core tests
+        shell: pwsh
+        run: |
+          & .\build\ShellBagCoreTests.exe --pure
+          if ($LASTEXITCODE -ne 0) { throw "Pure tests failed with exit code $LASTEXITCODE." }
+          & .\build\ShellBagCoreTests.exe --synthetic
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic registry tests failed with exit code $LASTEXITCODE." }

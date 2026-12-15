@@ -53,6 +53,8 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\She
 
 使用 Visual Studio 開啟 `ShellBagCleanup.slnx`，安裝 C++ 桌面開發工具、Windows SDK、MSVC `v145` 及 Qt Visual Studio Tools，並將 Qt 6.11 的 MSVC x64 設定註冊為 `Qt6.11`。選擇 `Debug | x64` 或 `Release | x64` 建置；專案使用 C++23。`ShellBagCore` 是核心靜態程式庫，`ShellBagCleanup` 是 Qt Widgets 介面。
 
+GitHub Actions 會在推送、Pull Request 及手動觸發時，使用 Windows runner 和 Qt 6.12.1 建置 Qt 介面與核心測試程式，並執行 `--pure` 和 `--synthetic` 測試；不會執行會掃描目前使用者 ShellBag 的 `--live` 測試。CI 使用的 Qt 版本可能與本機 Visual Studio 設定不同。
+
 About 視窗提供版本資訊與[GitHub 專案連結](https://github.com/KHeresy/ShellBagCleanup)。
 
 ## Qt 授權與第三方聲明
