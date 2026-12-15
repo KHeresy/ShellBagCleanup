@@ -2,6 +2,10 @@ name: Windows build
 
 on:
   push:
+    branches:
+      - '**'
+    tags:
+      - 'v*.*.*'
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +20,20 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $source = Get-Content 'ShellBagCleanup\main.cpp' -Raw
+          $match = [regex]::Match($source, 'applicationVersion\[\]\s*=\s*"(?<version>\d+\.\d+\.\d+)"')
+          if (-not $match.Success) {
+            throw 'Could not read the application version from ShellBagCleanup\main.cpp.'
+          }
+          $expectedTag = "v$($match.Groups['version'].Value)"
+          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+            throw "Tag $env:GITHUB_REF_NAME does not match the application version ($expectedTag)."
+          }
 
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v3
@@ -92,3 +110,114 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Pure tests failed with exit code $LASTEXITCODE." }
           & .\build\ShellBagCoreTests.exe --synthetic
           if ($LASTEXITCODE -ne 0) { throw "Synthetic registry tests failed with exit code $LASTEXITCODE." }
+
+      - name: Package release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $executable = Join-Path $env:GITHUB_WORKSPACE 'x64\Release\ShellBagCleanup.exe'
+          $qtBin = Join-Path $env:QT_ROOT_DIR 'bin'
+          $packageDir = Join-Path $env:GITHUB_WORKSPACE 'release\ShellBagCleanup'
+          $archive = Join-Path $env:GITHUB_WORKSPACE "ShellBagCleanup-$tag-Windows-x64.zip"
+
+          if (-not (Test-Path $executable)) {
+            throw "Release executable was not found: $executable"
+          }
+          New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
+          Copy-Item $executable $packageDir
+          & (Join-Path $qtBin 'windeployqt.exe') --release --compiler-runtime --no-translations --dir $packageDir (Join-Path $packageDir 'ShellBagCleanup.exe')
+          if ($LASTEXITCODE -ne 0) {
+            throw "windeployqt failed with exit code $LASTEXITCODE."
+          }
+          Copy-Item 'README.md' $packageDir
+          Copy-Item 'ThirdPartyNotices' $packageDir -Recurse
+          Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath $archive -Force
+
+      - name: Upload release package
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShellBagCleanup-${{ github.ref_name }}-Windows-x64
+          path: ShellBagCleanup-${{ github.ref_name }}-Windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release package
+        uses: actions/download-artifact@v4
+        with:
+          name: ShellBagCleanup-${{ github.ref_name }}-Windows-x64
+
+      - name: Validate HeresyApps token
+        env:
+          HERESYAPPS_TOKEN: ${{ secrets.HERESYAPPS_TOKEN }}
+        run: |
+          if [[ -z "$HERESYAPPS_TOKEN" ]]; then
+            echo "::error::Set the HERESYAPPS_TOKEN repository secret with write access to KHeresy/HeresyApps."
+            exit 1
+          fi
+
+      - name: Checkout HeresyApps
+        uses: actions/checkout@v4
+        with:
+          repository: KHeresy/HeresyApps
+          ref: main
+          token: ${{ secrets.HERESYAPPS_TOKEN }}
+          path: heresyapps
+
+      - name: Prepare Scoop manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ['RELEASE_TAG']
+          version = tag.removeprefix('v')
+          asset_name = f'ShellBagCleanup-{tag}-Windows-x64.zip'
+          asset = Path(asset_name)
+          manifest_path = Path('heresyapps/bucket/shellbagcleanup.json')
+
+          if not manifest_path.exists():
+              raise FileNotFoundError(f'Scoop manifest must be created before release: {manifest_path}')
+          manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+          manifest['version'] = version
+          manifest.setdefault('architecture', {})['64bit'] = {
+              'url': f'https://github.com/KHeresy/ShellBagCleanup/releases/download/{tag}/{asset_name}',
+              'hash': hashlib.sha256(asset.read_bytes()).hexdigest(),
+          }
+          manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          PY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ShellBagCleanup ${{ github.ref_name }}
+          generate_release_notes: true
+          files: ShellBagCleanup-${{ github.ref_name }}-Windows-x64.zip
+          fail_on_unmatched_files: true
+
+      - name: Commit Scoop manifest update
+        run: |
+          git -C heresyapps config user.name 'github-actions[bot]'
+          git -C heresyapps config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C heresyapps add bucket/shellbagcleanup.json
+          if git -C heresyapps diff --cached --quiet; then
+            echo 'Scoop manifest is already up to date.'
+          else
+            git -C heresyapps commit -m "Update ShellBagCleanup to $GITHUB_REF_NAME" -m 'Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>'
+            git -C heresyapps push origin HEAD:main
+          fi
