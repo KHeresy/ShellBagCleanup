@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <ui version="4.0">
  <class>ShellBagCleanupClass</class>
  <widget class="QWidget" name="ShellBagCleanupClass">
@@ -6,20 +6,59 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>772</width>
-    <height>690</height>
+    <width>713</width>
+    <height>644</height>
    </rect>
   </property>
   <property name="windowTitle">
    <string>ShellBagCleanup</string>
   </property>
-   <layout class="QVBoxLayout" name="mainLayout">
+  <layout class="QVBoxLayout" name="mainLayout">
    <item>
-    <widget class="QPushButton" name="scanButton">
-     <property name="text">
-      <string>Scan registry (read-only)</string>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="topActionsLayout">
+     <item>
+      <widget class="QPushButton" name="scanButton">
+       <property name="maximumSize">
+        <size>
+         <width>400</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Scan registry (read-only)</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="aboutButtonSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Policy::Expanding</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="aboutButton">
+       <property name="maximumSize">
+        <size>
+         <width>100</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>About...</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QLabel" name="summaryLabel">
@@ -127,11 +166,11 @@
       </item>
       <item>
        <widget class="QLabel" name="folderPathRulesStatusLabel">
-        <property name="text">
-         <string/>
-        </property>
         <property name="visible">
          <bool>false</bool>
+        </property>
+        <property name="text">
+         <string/>
         </property>
        </widget>
       </item>
@@ -148,7 +187,7 @@
          </widget>
         </item>
         <item>
-        <spacer name="selectionButtonsSpacer">
+         <spacer name="selectionButtonsSpacer">
           <property name="orientation">
            <enum>Qt::Orientation::Horizontal</enum>
           </property>
@@ -166,15 +205,15 @@
            <bool>false</bool>
           </property>
           <property name="text">
-          <string>Unselect All</string>
+           <string>Unselect All</string>
           </property>
          </widget>
         </item>
         <item>
-        <widget class="QPushButton" name="selectAllButton">
-         <property name="enabled">
-          <bool>false</bool>
-         </property>
+         <widget class="QPushButton" name="selectAllButton">
+          <property name="enabled">
+           <bool>false</bool>
+          </property>
           <property name="text">
            <string>Select All</string>
           </property>

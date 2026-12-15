@@ -3,6 +3,8 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QDateTime>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUuid>
 #include <QtWidgets/QDialog>
@@ -44,6 +46,10 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
 {
     ui->setupUi(this);
 
+    QSettings settings;
+    ui->excludedFoldersLineEdit->setText(settings.value(QStringLiteral("folderRules/excludedFolders")).toString());
+    ui->foldersToRemoveLineEdit->setText(settings.value(QStringLiteral("folderRules/foldersToRemove")).toString());
+
     const auto updateDiagnosticsVisibility = [this]() {
         const bool hasDiagnostics = !ui->diagnosticsTextEdit->toPlainText().isEmpty();
         ui->diagnosticsLabel->setVisible(hasDiagnostics);
@@ -78,6 +84,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->selectAllButton->setEnabled(hasSelectableItems);
     };
 
+    folderSettingsSaveFailed = settings.status() != QSettings::NoError;
     const auto applyFolderRules = [this, updateSelection]() {
         QStringList invalidPaths;
         const auto parsePaths = [&invalidPaths](const QString &text) {
@@ -96,6 +103,9 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         if (!folderRulesValid)
         {
             ui->folderPathRulesStatusLabel->setText(tr("Enter absolute folder paths separated by semicolons. Invalid entries prevent preview and removal."));
+            if (folderSettingsSaveFailed)
+                ui->folderPathRulesStatusLabel->setText(ui->folderPathRulesStatusLabel->text() + QLatin1Char('\n') +
+                    tr("Could not save folder path settings."));
             ui->folderPathRulesStatusLabel->setVisible(true);
             updateSelection();
             return;
@@ -170,14 +180,32 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                 .arg(removalMatches).arg(excludedMatches));
         else
             ui->folderPathRulesStatusLabel->clear();
-        ui->folderPathRulesStatusLabel->setVisible(hasPathRules);
+        if (folderSettingsSaveFailed)
+            ui->folderPathRulesStatusLabel->setText(ui->folderPathRulesStatusLabel->text() +
+                (ui->folderPathRulesStatusLabel->text().isEmpty() ? QString() : QStringLiteral("\n")) +
+                tr("Could not save folder path settings."));
+        ui->folderPathRulesStatusLabel->setVisible(hasPathRules || folderSettingsSaveFailed);
         updateSelection();
     };
 
     connect(ui->excludedFoldersLineEdit, &QLineEdit::textChanged, this,
-        [applyFolderRules](const QString &) { applyFolderRules(); });
+        [this, applyFolderRules](const QString &) {
+            QSettings settings;
+            settings.setValue(QStringLiteral("folderRules/excludedFolders"), ui->excludedFoldersLineEdit->text());
+            settings.setValue(QStringLiteral("folderRules/foldersToRemove"), ui->foldersToRemoveLineEdit->text());
+            settings.sync();
+            folderSettingsSaveFailed = settings.status() != QSettings::NoError;
+            applyFolderRules();
+        });
     connect(ui->foldersToRemoveLineEdit, &QLineEdit::textChanged, this,
-        [applyFolderRules](const QString &) { applyFolderRules(); });
+        [this, applyFolderRules](const QString &) {
+            QSettings settings;
+            settings.setValue(QStringLiteral("folderRules/excludedFolders"), ui->excludedFoldersLineEdit->text());
+            settings.setValue(QStringLiteral("folderRules/foldersToRemove"), ui->foldersToRemoveLineEdit->text());
+            settings.sync();
+            folderSettingsSaveFailed = settings.status() != QSettings::NoError;
+            applyFolderRules();
+        });
 
     connect(ui->nodesTreeWidget, &QTreeWidget::itemChanged, this,
         [this, updateSelection](QTreeWidgetItem *item, int column) {
@@ -414,6 +442,25 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                 tr("The backup could not be completed. Any files already created have been retained at:\n%1\n\n%2")
                     .arg(directory, QString::fromLocal8Bit(error.what())));
         }
+    });
+
+    connect(ui->aboutButton, &QPushButton::clicked, this, [this]() {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("About"));
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *information = new QLabel(
+            tr("<h3>%1 %2</h3><p>Selective cleanup of Windows Explorer folder view settings.</p>"
+               "<p><a href=\"https://github.com/KHeresy/ShellBagCleanup\">GitHub project</a></p>")
+                .arg(QCoreApplication::applicationName(), QCoreApplication::applicationVersion()),
+            &dialog);
+        information->setTextFormat(Qt::RichText);
+        information->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        information->setOpenExternalLinks(true);
+        layout->addWidget(information);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.exec();
     });
 
     connect(ui->selectMissingButton, &QPushButton::clicked, this, [this, updateSelection]() {

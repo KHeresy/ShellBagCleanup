@@ -26,5 +26,6 @@ private:
     QSet<QString> autoSelectedMissing;
     QSet<QString> pathRuleSelectedItems;
     bool folderRulesValid = true;
+    bool folderSettingsSaveFailed = false;
 };
 
