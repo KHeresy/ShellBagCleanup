@@ -10,6 +10,7 @@
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
@@ -17,6 +18,7 @@
 #include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QVBoxLayout>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace
@@ -65,20 +67,123 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         bool hasSelectableItems = false;
         for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
         {
-            hasSelectableItems |= ui->nodesTreeWidget->topLevelItem(i)->data(0, Qt::CheckStateRole).isValid();
+            hasSelectableItems |= ui->nodesTreeWidget->topLevelItem(i)->flags().testFlag(Qt::ItemIsUserCheckable);
             if (ui->nodesTreeWidget->topLevelItem(i)->checkState(0) == Qt::Checked) ++count;
         }
         ui->selectionLabel->setText(tr("Selected: %1 (selection only; nothing is deleted)").arg(count));
         ui->clearSelectionButton->setEnabled(count != 0);
-        ui->previewSelectionButton->setEnabled(count != 0 && scanResult.has_value());
-        ui->removeSelectionButton->setEnabled(count != 0 && scanSnapshot.has_value());
+        ui->previewSelectionButton->setEnabled(count != 0 && scanResult.has_value() && folderRulesValid);
+        ui->removeSelectionButton->setEnabled(count != 0 && scanSnapshot.has_value() && folderRulesValid);
         ui->selectMissingButton->setEnabled(hasSelectableItems);
+        ui->selectAllButton->setEnabled(hasSelectableItems);
     };
+
+    const auto applyFolderRules = [this, updateSelection]() {
+        QStringList invalidPaths;
+        const auto parsePaths = [&invalidPaths](const QString &text) {
+            std::vector<QString> paths;
+            for (const auto &part : text.split(QLatin1Char(';'), Qt::SkipEmptyParts))
+            {
+                const auto path = normalizedFolderPath(part.trimmed());
+                if (path.isEmpty()) invalidPaths << part.trimmed();
+                else paths.push_back(path);
+            }
+            return paths;
+        };
+        const auto excludedPaths = parsePaths(ui->excludedFoldersLineEdit->text());
+        const auto removalPaths = parsePaths(ui->foldersToRemoveLineEdit->text());
+        folderRulesValid = invalidPaths.isEmpty();
+        if (!folderRulesValid)
+        {
+            ui->folderPathRulesStatusLabel->setText(tr("Enter absolute folder paths separated by semicolons. Invalid entries prevent preview and removal."));
+            ui->folderPathRulesStatusLabel->setVisible(true);
+            updateSelection();
+            return;
+        }
+
+        const auto matchesAny = [](const QString &path, const std::vector<QString> &scopes) {
+            return std::any_of(scopes.begin(), scopes.end(), [&path](const QString &scope) {
+                return path.compare(scope, Qt::CaseInsensitive) == 0 ||
+                    isDescendant(scope, path, QLatin1Char('/'));
+            });
+        };
+        const bool hasPathRules = !excludedPaths.empty() || !removalPaths.empty();
+        std::size_t excludedMatches = 0;
+        std::size_t removalMatches = 0;
+        const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
+        ui->nodesTreeWidget->setSortingEnabled(false);
+        {
+            const QSignalBlocker blocker(ui->nodesTreeWidget);
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                if (item->text(1) != QStringLiteral("BagMRU"))
+                    item->setFlags(item->flags() | Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            }
+            for (const auto &registryPath : pathRuleSelectedItems)
+            {
+                for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+                {
+                    auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                    if (item->text(1) == registryPath && item->checkState(0) == Qt::Checked)
+                    {
+                        item->setCheckState(0, Qt::Unchecked);
+                        autoSelectedMissing.remove(registryPath);
+                        break;
+                    }
+                }
+            }
+            pathRuleSelectedItems.clear();
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                const auto registryPath = item->text(1);
+                if (registryPath == QStringLiteral("BagMRU") ||
+                    !item->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
+
+                const auto folderPath = normalizedFolderPath(item->text(2));
+                const bool excluded = !folderPath.isEmpty() && matchesAny(folderPath, excludedPaths);
+                if (excluded)
+                {
+                    item->setCheckState(0, Qt::Unchecked);
+                    autoSelectedMissing.remove(registryPath);
+                    pathRuleSelectedItems.remove(registryPath);
+                    item->setFlags(item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable));
+                    ++excludedMatches;
+                    continue;
+                }
+
+                if (!folderPath.isEmpty() && matchesAny(folderPath, removalPaths))
+                {
+                    if (item->checkState(0) != Qt::Checked)
+                    {
+                        item->setCheckState(0, Qt::Checked);
+                        pathRuleSelectedItems.insert(registryPath);
+                    }
+                    ++removalMatches;
+                }
+            }
+        }
+        ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
+        if (hasPathRules)
+            ui->folderPathRulesStatusLabel->setText(tr("Matched for removal: %1; excluded: %2. Exclusions take precedence.")
+                .arg(removalMatches).arg(excludedMatches));
+        else
+            ui->folderPathRulesStatusLabel->clear();
+        ui->folderPathRulesStatusLabel->setVisible(hasPathRules);
+        updateSelection();
+    };
+
+    connect(ui->excludedFoldersLineEdit, &QLineEdit::textChanged, this,
+        [applyFolderRules](const QString &) { applyFolderRules(); });
+    connect(ui->foldersToRemoveLineEdit, &QLineEdit::textChanged, this,
+        [applyFolderRules](const QString &) { applyFolderRules(); });
 
     connect(ui->nodesTreeWidget, &QTreeWidget::itemChanged, this,
         [this, updateSelection](QTreeWidgetItem *item, int column) {
             if (column == 0) {
                 autoSelectedMissing.remove(item->text(1));
+                pathRuleSelectedItems.remove(item->text(1));
                 updateSelection();
             }
         });
@@ -264,6 +369,24 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         }
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
         autoSelectedMissing.clear();
+        pathRuleSelectedItems.clear();
+        updateSelection();
+    });
+
+    connect(ui->selectAllButton, &QPushButton::clicked, this, [this, updateSelection]() {
+        const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
+        ui->nodesTreeWidget->setSortingEnabled(false);
+        {
+            const QSignalBlocker blocker(ui->nodesTreeWidget);
+            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            {
+                auto *item = ui->nodesTreeWidget->topLevelItem(i);
+                if (item->flags().testFlag(Qt::ItemIsUserCheckable)) item->setCheckState(0, Qt::Checked);
+            }
+        }
+        ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
+        autoSelectedMissing.clear();
+        pathRuleSelectedItems.clear();
         updateSelection();
     });
 
@@ -304,7 +427,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
             {
                 auto *item = ui->nodesTreeWidget->topLevelItem(i);
-                if (!item->data(0, Qt::CheckStateRole).isValid()) continue;
+                if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
                 const auto path = item->text(2);
                 QString reason;
                 if (path.isEmpty())
@@ -381,7 +504,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     const bool matches = action == selectSubItems
                         ? isDescendant(registryPath, item->text(1), QLatin1Char('\\'))
                         : isDescendant(folderPath, normalizedFolderPath(item->text(2)), QLatin1Char('/'));
-                    if (matches && item->data(0, Qt::CheckStateRole).isValid())
+                    if (matches && item->flags().testFlag(Qt::ItemIsUserCheckable))
                         item->setCheckState(0, Qt::Checked);
                 }
             }
@@ -389,7 +512,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             updateSelection();
         });
 
-    connect(ui->scanButton, &QPushButton::clicked, this, [this, updateSelection]() {
+    connect(ui->scanButton, &QPushButton::clicked, this, [this, updateSelection, applyFolderRules]() {
         if (ui->clearSelectionButton->isEnabled() &&
             QMessageBox::question(this, tr("Rescan registry"),
                 tr("Rescanning clears the checked items. Continue?")) != QMessageBox::Yes)
@@ -400,6 +523,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         scanResult.reset();
         scanSnapshot.reset();
         autoSelectedMissing.clear();
+        pathRuleSelectedItems.clear();
         updateSelection();
         ui->diagnosticsTextEdit->clear();
         try
@@ -446,11 +570,15 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     node.folderPath ? QString::fromStdWString(*node.folderPath) : QString(),
                     node.shellDisplayName ? QString::fromStdWString(*node.shellDisplayName) : QString(), pathStatus, slot});
                 if (node.registryPath == L"BagMRU")
+                {
+                    item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
                     item->setToolTip(0, tr("The BagMRU root cannot be selected."));
+                }
                 else
                     item->setCheckState(0, Qt::Unchecked);
                 ui->nodesTreeWidget->addTopLevelItem(item);
             }
+            applyFolderRules();
             for (const auto &entry : result.diagnostics)
                 ui->diagnosticsTextEdit->appendPlainText(QString::fromStdWString(entry.location) + ": " +
                     QString::fromStdWString(entry.message));

@@ -1,22 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<UI version="4.0" >
+<ui version="4.0">
  <class>ShellBagCleanupClass</class>
- <widget class="QWidget" name="ShellBagCleanupClass" >
-  <property name="objectName" >
-   <string notr="true">ShellBagCleanupClass</string>
-  </property>
-  <property name="geometry" >
+ <widget class="QWidget" name="ShellBagCleanupClass">
+  <property name="geometry">
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>600</width>
-    <height>400</height>
+    <width>772</width>
+    <height>690</height>
    </rect>
   </property>
-  <property name="windowTitle" >
+  <property name="windowTitle">
    <string>ShellBagCleanup</string>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout">
+   <layout class="QVBoxLayout" name="mainLayout">
    <item>
     <widget class="QPushButton" name="scanButton">
      <property name="text">
@@ -32,67 +29,160 @@
     </widget>
    </item>
    <item>
-    <layout class="QHBoxLayout" name="selectionLayout">
-     <item>
-      <widget class="QLabel" name="selectionLabel">
-       <property name="text">
-        <string>Selected: 0 (selection only; nothing is deleted)</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="selectMissingButton">
-       <property name="text">
-        <string>Select missing folders</string>
-       </property>
-       <property name="enabled">
-        <bool>false</bool>
-       </property>
-      </widget>
-     </item>
-    </layout>
+    <widget class="QGroupBox" name="bagListGroupBox">
+     <property name="title">
+      <string>Bag list</string>
+     </property>
+     <layout class="QVBoxLayout" name="bagListLayout">
+      <item>
+       <widget class="QLabel" name="selectionLabel">
+        <property name="text">
+         <string>Selected: 0 (selection only; nothing is deleted)</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTreeWidget" name="nodesTreeWidget">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+          <horstretch>0</horstretch>
+          <verstretch>3</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="contextMenuPolicy">
+         <enum>Qt::ContextMenuPolicy::CustomContextMenu</enum>
+        </property>
+        <column>
+         <property name="text">
+          <string>Select</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>BagMRU key</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Folder path</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Shell display name</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Path status</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>NodeSlot</string>
+         </property>
+        </column>
+       </widget>
+      </item>
+     </layout>
+    </widget>
    </item>
    <item>
-    <widget class="QTreeWidget" name="nodesTreeWidget">
-     <property name="contextMenuPolicy">
-      <enum>Qt::CustomContextMenu</enum>
+    <widget class="QGroupBox" name="selectionActionsGroupBox">
+     <property name="title">
+      <string>Select</string>
      </property>
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-       <horstretch>0</horstretch>
-       <verstretch>3</verstretch>
-      </sizepolicy>
-     </property>
-     <column>
-      <property name="text">
-       <string>Select</string>
-      </property>
-     </column>
-     <column>
-      <property name="text">
-       <string>BagMRU key</string>
-      </property>
-     </column>
-     <column>
-      <property name="text">
-       <string>Folder path</string>
-      </property>
-     </column>
-     <column>
-      <property name="text">
-       <string>Shell display name</string>
-      </property>
-     </column>
-     <column>
-      <property name="text">
-       <string>Path status</string>
-      </property>
-     </column>
-     <column>
-      <property name="text">
-       <string>NodeSlot</string>
-      </property>
-     </column>
+     <layout class="QVBoxLayout" name="selectionActionsLayout">
+      <item>
+       <layout class="QFormLayout" name="folderPathRulesLayout">
+        <item row="0" column="0">
+         <widget class="QLabel" name="excludedFoldersLabel">
+          <property name="text">
+           <string>Excluded folders</string>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="1">
+         <widget class="QLineEdit" name="excludedFoldersLineEdit">
+          <property name="placeholderText">
+           <string>Full folder paths separated by semicolons</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="foldersToRemoveLabel">
+          <property name="text">
+           <string>Folders to remove</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="QLineEdit" name="foldersToRemoveLineEdit">
+          <property name="placeholderText">
+           <string>Full folder paths separated by semicolons</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QLabel" name="folderPathRulesStatusLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="visible">
+         <bool>false</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="selectionButtonsLayout">
+        <item>
+         <widget class="QPushButton" name="selectMissingButton">
+          <property name="enabled">
+           <bool>false</bool>
+          </property>
+          <property name="text">
+           <string>Select missing folders</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+        <spacer name="selectionButtonsSpacer">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>40</width>
+            <height>20</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QPushButton" name="clearSelectionButton">
+          <property name="enabled">
+           <bool>false</bool>
+          </property>
+          <property name="text">
+          <string>Unselect All</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+        <widget class="QPushButton" name="selectAllButton">
+         <property name="enabled">
+          <bool>false</bool>
+         </property>
+          <property name="text">
+           <string>Select All</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
@@ -119,65 +209,54 @@
     </widget>
    </item>
    <item>
-     <layout class="QHBoxLayout" name="bottomActionsLayout">
-      <item>
-       <widget class="QPushButton" name="exportBackupButton">
-        <property name="text">
-         <string>Export backup...</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QPushButton" name="previewSelectionButton">
-        <property name="text">
-         <string>Preview selected...</string>
-        </property>
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QPushButton" name="removeSelectionButton">
-        <property name="text">
-         <string>Remove selected...</string>
-        </property>
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <spacer name="bottomActionsSpacer">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item>
-       <widget class="QPushButton" name="clearSelectionButton">
-        <property name="text">
-         <string>Clear checked items</string>
-        </property>
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </item>
+    <layout class="QHBoxLayout" name="bottomActionsLayout">
+     <item>
+      <widget class="QPushButton" name="exportBackupButton">
+       <property name="text">
+        <string>Export backup...</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="bottomActionsSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="previewSelectionButton">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="text">
+        <string>Preview selected...</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="removeSelectionButton">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="text">
+        <string>Remove selected...</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
   </layout>
  </widget>
- <layoutDefault spacing="6" margin="11" />
- <pixmapfunction></pixmapfunction>
+ <layoutdefault spacing="6" margin="11"/>
  <resources>
-   <include location="ShellBagCleanup.qrc"/>
+  <include location="ShellBagCleanup.qrc"/>
  </resources>
  <connections/>
-</UI>
+</ui>

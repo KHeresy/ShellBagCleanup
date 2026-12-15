@@ -24,5 +24,7 @@ private:
     std::optional<ShellBagCore::ScanResult> scanResult;
     std::optional<ShellBagCore::RegistrySnapshot> scanSnapshot;
     QSet<QString> autoSelectedMissing;
+    QSet<QString> pathRuleSelectedItems;
+    bool folderRulesValid = true;
 };
 
