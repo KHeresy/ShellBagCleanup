@@ -55,6 +55,14 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\She
 
 About 視窗提供版本資訊與[GitHub 專案連結](https://github.com/KHeresy/ShellBagCleanup)。
 
+## Qt 授權與第三方聲明
+
+本程式使用 Qt 6.11.2 的 Qt Core、Qt GUI 與 Qt Widgets。此專案使用 Qt 開源版並依 LGPLv3 條款使用這些元件；Qt 元件本身也有 GPL 或商業授權選項。本段只說明 Qt 元件，不代表替本程式其他程式碼選定授權。Qt 官方授權說明：[Qt Licensing](https://doc.qt.io/qt-6.11/licensing.html)、[Qt Core](https://doc.qt.io/qt-6.11/qtcore-index.html)、[Qt GUI](https://doc.qt.io/qt-6.11/qtgui-index.html)、[Qt Widgets](https://doc.qt.io/qt-6.11/qtwidgets-index.html)。
+
+`ThirdPartyNotices/Qt-LICENSE.txt` 是 Qt 安裝隨附的授權聲明與 LGPL/GPL 授權文本副本。About 視窗也會標示使用 Qt 及 LGPLv3。Qt 元件及其相依第三方元件各有授權；發佈時須保留實際隨附 Qt 模組和外掛所需的版權、授權及聲明，並參照 [Qt 第三方授權清單](https://doc.qt.io/qt-6.11/licenses-used-in-qt.html)。
+
+目前 Debug 執行檔確認以 DLL 動態連結 Qt。發佈執行檔時，請使用動態 Qt DLL，提供使用者替換相容 Qt DLL 的能力，不得限制 LGPL 賦予的權利；隨程式一併提供上述授權文件、適用的第三方聲明，以及對應 Qt 版本的完整原始碼，或符合 LGPL 條款的書面提供承諾。Qt 6.11.2 官方來源碼：[qt-everywhere-src-6.11.2.tar.xz](https://download.qt.io/official_releases/qt/6.11/6.11.2/single/qt-everywhere-src-6.11.2.tar.xz)。若修改 Qt，還須提供相應修改與建置所需資料。此專案尚無正式發佈封裝流程，因此每次發佈前仍須核對實際 DLL、外掛及附帶的授權/來源檔案；此說明不是法律意見。
+
 核心測試目前是獨立程式，未加入方案或 Test Explorer。在 x64 Native Tools Command Prompt 中，切換至方案的 `x64\Debug` 目錄後執行：
 
 ```bat

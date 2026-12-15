@@ -449,9 +449,14 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         dialog.setWindowTitle(tr("About"));
         auto *layout = new QVBoxLayout(&dialog);
         auto *information = new QLabel(
-            tr("<h3>%1 %2</h3><p>Selective cleanup of Windows Explorer folder view settings.</p>"
-               "<p><a href=\"https://github.com/KHeresy/ShellBagCleanup\">GitHub project</a></p>")
-                .arg(QCoreApplication::applicationName(), QCoreApplication::applicationVersion()),
+            tr("<h3>%1 %2</h3><p><a href=\"https://github.com/KHeresy/ShellBagCleanup\">GitHub project</a></p>"
+               "<p>Selective cleanup of Windows Explorer folder view settings.</p><hr>"
+               "<p>This application uses Qt %3 (Core, Gui, Widgets), licensed under LGPLv3.</p>"
+               "<p>"
+               "<a href=\"https://www.gnu.org/licenses/lgpl-3.0.html\">GNU LGPL v3 license</a><br>"
+               "<a href=\"https://doc.qt.io/qt-6.11/licensing.html\">Qt licensing information</a></p>")
+                .arg(QCoreApplication::applicationName(), QCoreApplication::applicationVersion(),
+                    QString::fromLatin1(qVersion())),
             &dialog);
         information->setTextFormat(Qt::RichText);
         information->setTextInteractionFlags(Qt::TextBrowserInteraction);
