@@ -135,7 +135,7 @@ namespace
 		try
 		{
 			{
-				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7, 6, 5, 4, 3});
 				created.push_back(root);
 				const auto original = testSnapshot(root);
 				try
@@ -306,13 +306,14 @@ namespace
 				exact.at(L"BagMRU").children.erase(L"0");
 				exact.at(L"BagMRU").values.erase(L"0");
 				exact.at(L"BagMRU").values.at(L"MRUListEx").data = {2, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255};
+				exact.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7, 6, 5, 0, 3};
 				exact.at(L"Bags").children.erase(L"6");
 				const auto& parent = after.at(L"BagMRU");
 				if (after != exact || coreSnapshot(after) != plan.after || after.contains(L"BagMRU\\0") || after.contains(L"BagMRU\\0\\3") ||
 					!after.contains(L"BagMRU\\1") || !after.contains(L"BagMRU\\2") ||
 					!after.contains(L"Bags\\5") || after.contains(L"Bags\\6") || !after.contains(L"Bags\\7") ||
 					parent.values.contains(L"0") || parent.values.at(L"1") != original.at(L"BagMRU").values.at(L"1") ||
-					parent.values.at(L"NodeSlots") != original.at(L"BagMRU").values.at(L"NodeSlots") ||
+					parent.values.at(L"NodeSlots").data != std::vector<std::uint8_t>{9, 8, 7, 6, 5, 0, 3} ||
 					parent.values.at(L"MRUListEx").data != std::vector<std::uint8_t>{2, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255} ||
 					after.at(L"BagMRU\\1") != original.at(L"BagMRU\\1") ||
 					after.at(L"Bags\\5") != original.at(L"Bags\\5"))
@@ -327,7 +328,7 @@ namespace
 			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove first owned synthetic fixture failed");
 			created.clear();
 			{
-				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7, 6, 5, 4, 3});
 				created.push_back(root);
 				const auto original = coreSnapshot(testSnapshot(root));
 				const auto plan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3"});
@@ -351,7 +352,7 @@ namespace
 			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove rebased synthetic fixture failed");
 			created.clear();
 			{
-				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7, 6, 5, 4, 3});
 				created.push_back(root);
 				const auto original = coreSnapshot(testSnapshot(root));
 				const auto plan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3"});
@@ -394,7 +395,7 @@ namespace
 			if (!removeOwnedRoot(root)) throw std::runtime_error("Remove unrelated-write synthetic fixture failed");
 			created.clear();
 			{
-				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7});
+				SyntheticRegistryFixture fixture(root, nodes, bags, std::vector<std::uint8_t>{9, 8, 7, 6, 5, 4, 3});
 				created.push_back(root);
 				const auto original = testSnapshot(root);
 				const auto done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -461,6 +462,7 @@ namespace
 					expected.at(L"BagMRU").children.erase(L"0");
 					expected.at(L"BagMRU").values.erase(L"0");
 					expected.at(L"BagMRU").values.at(L"MRUListEx").data = {2, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255};
+					expected.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7, 6, 5, 0, 3};
 					expected.at(L"Bags").children.erase(L"6");
 				}
 				if (writerStatus == ERROR_SUCCESS)
@@ -629,7 +631,7 @@ namespace
 		root.values[L"1"] = binary(item);
 		root.values[L"2"] = binary(item);
 		root.values[L"MRUListEx"] = binary(encodeTestMru({2, 0, 1}));
-		root.values[L"NodeSlots"] = binary({9, 8, 7});
+		root.values[L"NodeSlots"] = binary({9, 8, 7, 6, 5, 4, 3});
 
 		auto& node0 = snapshot.keys[L"BagMRU\\0"];
 		node0.children.insert(L"3");
@@ -670,20 +672,24 @@ namespace
 		expected.keys.at(L"BagMRU").children.erase(L"0");
 		expected.keys.at(L"BagMRU").values.erase(L"0");
 		expected.keys.at(L"BagMRU").values.at(L"MRUListEx").data = encodeTestMru({2, 1});
+		expected.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7, 6, 5, 0, 3};
 		expected.keys.at(L"Bags").children.erase(L"6");
 		if (plan.before != original || plan.after != expected ||
 			plan.removedNodePaths != std::vector<std::wstring>{L"BagMRU\\0", L"BagMRU\\0\\3"} ||
-			plan.removedBagSlots != std::vector<std::uint32_t>{6} || original.keys.at(L"BagMRU").values.at(L"NodeSlots") !=
-			plan.after.keys.at(L"BagMRU").values.at(L"NodeSlots"))
+			plan.removedBagSlots != std::vector<std::uint32_t>{6} ||
+			plan.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data !=
+				std::vector<std::uint8_t>{9, 8, 7, 6, 5, 0, 3})
 		{
-			std::cerr << "FAIL: removal plan preserves shared slots, opaque values, and exact unaffected state\n";
+			std::cerr << "FAIL: removal plan preserves shared slots, clears removed NodeSlots bytes, and keeps exact unaffected state\n";
 			++failures;
 		}
 
 		const auto allSharedReferencesSelected = planSelectedRemoval(original,
 			{L"BagMRU\\0", L"BagMRU\\0\\3", L"BagMRU\\1"});
 		if (allSharedReferencesSelected.after.keys.contains(L"Bags\\5") ||
-			allSharedReferencesSelected.removedBagSlots != std::vector<std::uint32_t>{5, 6})
+			allSharedReferencesSelected.removedBagSlots != std::vector<std::uint32_t>{5, 6} ||
+			allSharedReferencesSelected.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data !=
+				std::vector<std::uint8_t>{9, 8, 7, 6, 0, 0, 3})
 		{
 			std::cerr << "FAIL: removal plan drops a slot only after all references are selected\n";
 			++failures;
@@ -692,11 +698,11 @@ namespace
 		auto unrelated = original;
 		unrelated.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data = {99};
 		unrelated.keys.at(L"BagMRU").values.at(L"MRUListEx").data = encodeTestMru({1, 2, 0});
-		unrelated.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {7, 8, 9};
+		unrelated.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7, 6, 5, 4, 3, 8};
 		const auto rebased = rebaseRemovalPlan(plan, unrelated);
 		if (rebased.before != unrelated || rebased.after.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data != std::vector<std::uint8_t>{99} ||
 			rebased.after.keys.at(L"BagMRU").values.at(L"MRUListEx").data != encodeTestMru({1, 2}) ||
-			rebased.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data != std::vector<std::uint8_t>{7, 8, 9} ||
+			rebased.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data != std::vector<std::uint8_t>{9, 8, 7, 6, 5, 0, 3, 8} ||
 			!removalResultMatches(rebased, rebased.after))
 		{
 			std::cerr << "FAIL: rebase preserves unrelated changes and recomputes parent MRU\n";
@@ -709,6 +715,12 @@ namespace
 		result.keys.at(L"BagMRU").values.at(L"MRUListEx").data = encodeTestMru({2, 1});
 		if (removalResultMatches(rebased, result))
 		{ std::cerr << "FAIL: changed post-commit parent MRU accepted\n"; ++failures; }
+
+		auto shortSlots = original;
+		shortSlots.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7};
+		const auto shortPlan = planSelectedRemoval(shortSlots, {L"BagMRU\\0", L"BagMRU\\0\\3"});
+		if (shortPlan.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data != std::vector<std::uint8_t>{9, 8, 7})
+		{ std::cerr << "FAIL: out-of-range NodeSlots byte was modified\n"; ++failures; }
 
 		const auto rejectsRebase = [&](const char* name, const RegistrySnapshot& changed) {
 			try { (void)rebaseRemovalPlan(plan, changed); std::cerr << "FAIL: rebase accepted " << name << '\n'; ++failures; }
@@ -756,6 +768,9 @@ namespace
 		auto malformed = original;
 		malformed.keys.at(L"BagMRU").values.at(L"MRUListEx").data.pop_back();
 		rejects("malformed MRU", malformed, {L"BagMRU\\2"});
+		malformed = original;
+		malformed.keys.at(L"BagMRU").values.at(L"NodeSlots") = {REG_SZ, {9, 8, 7, 6, 5, 4, 3}};
+		rejects("non-binary NodeSlots", malformed, {L"BagMRU\\2"});
 		malformed = original;
 		malformed.keys.at(L"BagMRU\\1").values[L"Unknown"] = {REG_BINARY, {1}};
 		rejects("unknown BagMRU value", malformed, {L"BagMRU\\1"});

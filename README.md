@@ -1,6 +1,8 @@
 # ShellBagCleanup
 
-版本號會顯示於主視窗標題與 About 視窗。
+> **警告：** 本程式仍在開發中，針對登錄（registry）的操作不保證正確，也可能存在其他問題。
+
+版本號會顯示於主視窗標題與 About 視窗。變更歷史請參閱 [CHANGELOG.md](CHANGELOG.md)。
 
 ShellBagCleanup 是一個 Windows 檔案總管檢視設定清理工具，可選擇清理已不存在或指定資料夾的 ShellBag 記錄，而不必清空全部設定。**不會刪除磁碟上的檔案或資料夾。**
 
@@ -45,7 +47,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\She
 ```
 
 - `BagMRU` 儲存階層與 MRU 索引；`NodeSlot` 參照 `Bags` 中的檢視設定。只在確認所有參照都被選取時才刪除對應 slot。
-- 刪除父節點前必須選取全部子孫；資料不一致或未知時會拒絕套用。`NodeSlots` 不會改寫，其配置與重用規則尚未釐清，因此不保證清理後可回收容量。
+- 刪除父節點前必須選取全部子孫；資料不一致或未知時會拒絕套用。刪除 slot 時會比照 Explorer 清除 `NodeSlots` 中對應的 byte（保留陣列長度），讓 Shell 之後有機會重用該容量；此行為依 ReactOS 的實作推得，實際 Windows 版本未必完全相同。
 - 套用前會重新檢查選取節點、祖先身分、待刪 slot 內容及全域參照；無關變更可保留，但部分並行變更仍會造成交易衝突。記憶體中的比對快照不是備份。
 - 部分 Shell 項目無法解析為檔案系統路徑；無法解析不等於資料夾不存在。程式也不修改 `BagMRU Size`。
 

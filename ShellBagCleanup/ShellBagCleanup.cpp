@@ -340,7 +340,8 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                 "Unrelated changes may be preserved and the parent MRU order recalculated from current data. "
                 "No backup is created by this operation. Use Export backup... first if you want REG backups; both files should be kept together. "
                 "Manual REG import merges data and may overwrite newer settings or leave conflicts; there is no automatic restore. "
-                "Slot capacity recovery is not guaranteed. A commit may complete even if a later verification fails. "
+                "Removed slots clear their NodeSlots byte as Explorer does, but capacity reuse is not guaranteed. "
+                "A commit may complete even if a later verification fails. "
                 "Exports are not an atomic snapshot and do not preserve key permissions. Use only in Windows Sandbox or a disposable test account."), &dialog);
             warning->setWordWrap(true);
             layout->addWidget(warning);

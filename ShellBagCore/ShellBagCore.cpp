@@ -488,8 +488,14 @@ namespace ShellBagCore
 							throw std::invalid_argument("Invalid NodeSlot value");
 						validated.slotReferences[dword(value.data.data())].insert(path);
 					}
-					else if (name == L"MRUListEx" || (path == L"BagMRU" && name == L"NodeSlots"))
+					else if (name == L"MRUListEx")
 						continue;
+					else if (path == L"BagMRU" && name == L"NodeSlots")
+					{
+						if (value.type != REG_BINARY)
+							throw std::invalid_argument("Invalid NodeSlots value");
+						continue;
+					}
 					else
 					{
 						const auto id = canonicalIdentifier(name);
@@ -577,6 +583,8 @@ namespace ShellBagCore
 			else ++it;
 		}
 
+		auto& bagmru = plan.after.keys.at(L"BagMRU");
+		const auto nodeSlots = bagmru.values.find(L"NodeSlots");
 		for (const auto& [slot, references] : validated.slotReferences)
 		{
 			if (!std::all_of(references.begin(), references.end(), [&](const auto& path) {
@@ -590,6 +598,11 @@ namespace ShellBagCore
 			}
 			plan.after.keys.at(L"Bags").children.erase(std::to_wstring(slot));
 			plan.removedBagSlots.push_back(slot);
+			// Mirror Explorer's EmptyNodeSlot: free the slot's byte but keep the
+			// array length so the shell can reuse the capacity.
+			if (nodeSlots != bagmru.values.end() && slot != 0 &&
+				nodeSlots->second.data.size() >= slot)
+				nodeSlots->second.data[slot - 1] = 0;
 		}
 		return plan;
 	}
@@ -856,6 +869,26 @@ namespace ShellBagCore
 		{
 			const auto name = std::to_wstring(slot);
 			if (bags->second.children.contains(name) || current.keys.contains(L"Bags\\" + name)) return false;
+		}
+		const auto afterBagmru = plan.after.keys.find(L"BagMRU");
+		if (afterBagmru != plan.after.keys.end())
+		{
+			const auto expectedNodeSlots = afterBagmru->second.values.find(L"NodeSlots");
+			if (expectedNodeSlots != afterBagmru->second.values.end())
+			{
+				const auto bagmru = current.keys.find(L"BagMRU");
+				if (bagmru == current.keys.end()) return false;
+				const auto actualNodeSlots = bagmru->second.values.find(L"NodeSlots");
+				if (actualNodeSlots == bagmru->second.values.end() ||
+					actualNodeSlots->second.type != expectedNodeSlots->second.type)
+					return false;
+				for (const auto slot : plan.removedBagSlots)
+				{
+					if (slot == 0 || expectedNodeSlots->second.data.size() < slot) continue;
+					if (actualNodeSlots->second.data.size() < slot ||
+						actualNodeSlots->second.data[slot - 1] != 0) return false;
+				}
+			}
 		}
 		return true;
 	}

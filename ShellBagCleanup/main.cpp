@@ -3,7 +3,7 @@
 
 namespace
 {
-    constexpr char applicationVersion[] = "0.1.0";
+    constexpr char applicationVersion[] = "0.1.1";
 }
 
 int main(int argc, char *argv[])

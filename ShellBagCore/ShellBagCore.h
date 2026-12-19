@@ -51,14 +51,18 @@ namespace ShellBagCore
 	};
 
 	// Purely plans changes against a complete raw snapshot. Rejects inconsistent,
-	// unknown, malformed, or partially selected data. Does not write the registry.
+	// unknown, malformed, or partially selected data. Clears the NodeSlots byte of
+	// each removed slot (Explorer's EmptyNodeSlot behavior) while keeping the array
+	// length. Does not write the registry.
 	// Callers must separately validate the selection's intended folder criteria.
 	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
 		const std::vector<std::wstring>& selectedPaths);
 	// Replans against current data while preserving selected identities and contents,
-	// and the set and contents of slots scheduled for deletion.
+	// and the set and contents of slots scheduled for deletion; cleared NodeSlots
+	// bytes are recomputed from current data.
 	RemovalPlan rebaseRemovalPlan(const RemovalPlan& plan, const RegistrySnapshot& current);
-	// Checks the affected keys and parent indices after a successful commit.
+	// Checks the affected keys, parent indices, and cleared NodeSlots bytes after a
+	// successful commit.
 	bool removalResultMatches(const RemovalPlan& plan, const RegistrySnapshot& current);
 	// Applies the validated plan in a registry transaction without creating a backup.
 	// Users may optionally export .reg backups separately. A post-commit verification
