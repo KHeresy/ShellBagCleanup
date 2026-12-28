@@ -40,42 +40,6 @@ jobs:
         with:
           msbuild-architecture: x64
 
-      - name: Set up MSVC
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vsPath) {
-            throw 'Could not locate a Visual Studio installation with MSVC x64 tools.'
-          }
-          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
-          $before = @{}
-          Get-ChildItem Env: | ForEach-Object { $before[$_.Name.ToUpperInvariant()] = $_.Value }
-          $lines = cmd.exe /c "`"$vcvars`" >nul && set"
-          if ($LASTEXITCODE -ne 0) {
-            throw "vcvars64.bat failed with exit code $LASTEXITCODE."
-          }
-          foreach ($line in $lines) {
-            $index = $line.IndexOf('=')
-            if ($index -le 0) { continue }
-            $name = $line.Substring(0, $index)
-            $value = $line.Substring($index + 1)
-            $key = $name.ToUpperInvariant()
-            if ($key -eq 'PATH') {
-              $oldPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-              if ($before.ContainsKey('PATH')) {
-                foreach ($p in ($before['PATH'] -split ';')) { if ($p) { [void]$oldPaths.Add($p) } }
-              }
-              $newPaths = @($value -split ';' | Where-Object { $_ -and -not $oldPaths.Contains($_) })
-              if ($newPaths.Count -gt 0) {
-                $newPaths | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              }
-            } elseif (-not $before.ContainsKey($key) -or $before[$key] -ne $value) {
-              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-            }
-          }
-
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -120,28 +84,12 @@ jobs:
             throw "MSBuild failed with exit code $LASTEXITCODE."
           }
 
-      - name: Build core tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $buildDir = Join-Path $env:GITHUB_WORKSPACE 'build'
-          New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
-          $arguments = @(
-            '/nologo', '/EHsc', '/std:c++23', '/Zc:__cplusplus', '/W4', '/utf-8',
-            'ShellBagCoreTests\ShellBagCoreTests.cpp', 'ShellBagCore\ShellBagCore.cpp',
-            "/Fe:$(Join-Path $buildDir 'ShellBagCoreTests.exe')",
-            '/link', 'Advapi32.lib', 'Shell32.lib', 'Ole32.lib')
-          & cl.exe @arguments
-          if ($LASTEXITCODE -ne 0) {
-            throw "Core test build failed with exit code $LASTEXITCODE."
-          }
-
       - name: Run core tests
         shell: pwsh
         run: |
-          & .\build\ShellBagCoreTests.exe --pure
+          & .\x64\Release\ShellBagCoreTests.exe --pure
           if ($LASTEXITCODE -ne 0) { throw "Pure tests failed with exit code $LASTEXITCODE." }
-          & .\build\ShellBagCoreTests.exe --synthetic
+          & .\x64\Release\ShellBagCoreTests.exe --synthetic
           if ($LASTEXITCODE -ne 0) { throw "Synthetic registry tests failed with exit code $LASTEXITCODE." }
 
       - name: Package release

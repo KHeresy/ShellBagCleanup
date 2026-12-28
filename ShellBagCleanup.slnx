@@ -4,4 +4,5 @@
   </Configurations>
   <Project Path="ShellBagCleanup/ShellBagCleanup.vcxproj" Id="d0caf40f-9797-465e-9319-50f0376839bc" />
   <Project Path="ShellBagCore/ShellBagCore.vcxproj" Id="f946c19d-a24e-4403-a62c-1f00ed03ae91" />
+  <Project Path="ShellBagCoreTests/ShellBagCoreTests.vcxproj" Id="8f3c2a1b-4d7e-4c92-a610-5b8e1f2d9c3a" />
 </Solution>
