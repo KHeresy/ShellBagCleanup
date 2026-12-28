@@ -113,6 +113,18 @@
       <Project>{f946c19d-a24e-4403-a62c-1f00ed03ae91}</Project>
     </ProjectReference>
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="resources\ShellBagCleanup.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <QtTranslation Include="translations\ShellBagCleanup_zh_TW.ts">
+      <BuildAction>lrelease</BuildAction>
+      <QmOutputDir>$(OutDir)translations</QmOutputDir>
+    </QtTranslation>
+  </ItemGroup>
+  <Target Name="EnsureTranslationsOutputDir" BeforeTargets="QtTranslationRelease">
+    <MakeDir Directories="$(OutDir)translations" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
     <Import Project="$(QtMsBuild)\qt.targets" />

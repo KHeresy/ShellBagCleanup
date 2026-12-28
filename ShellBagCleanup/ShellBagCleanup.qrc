@@ -1,4 +1,5 @@
 <RCC>
     <qresource prefix="ShellBagCleanup">
+        <file alias="AppIcon.ico">resources/ShellBagCleanup.ico</file>
     </qresource>
 </RCC>

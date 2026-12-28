@@ -18,6 +18,7 @@
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTreeWidget>
+#include <QtWidgets/QTreeWidgetItem>
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
@@ -38,6 +39,27 @@ namespace
         const auto prefix = parent.endsWith(separator) ? parent : parent + separator;
         return child.size() > prefix.size() && child.startsWith(prefix, Qt::CaseInsensitive);
     }
+
+    class NodeTreeWidgetItem : public QTreeWidgetItem
+    {
+    public:
+        using QTreeWidgetItem::QTreeWidgetItem;
+
+        bool operator<(const QTreeWidgetItem &other) const override
+        {
+            constexpr int nodeSlotColumn = 5;
+            if (treeWidget() && treeWidget()->sortColumn() == nodeSlotColumn)
+            {
+                bool thisIsNumber = false;
+                bool otherIsNumber = false;
+                const auto thisSlot = text(nodeSlotColumn).toULongLong(&thisIsNumber);
+                const auto otherSlot = other.text(nodeSlotColumn).toULongLong(&otherIsNumber);
+                if (thisIsNumber != otherIsNumber) return thisIsNumber;
+                if (thisIsNumber && thisSlot != otherSlot) return thisSlot < otherSlot;
+            }
+            return QTreeWidgetItem::operator<(other);
+        }
+    };
 }
 
 ShellBagCleanup::ShellBagCleanup(QWidget *parent)
@@ -619,7 +641,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     pathStatus = tr("Parent PIDL unavailable");
                     break;
                 }
-                auto *item = new QTreeWidgetItem({QString(), QString::fromStdWString(node.registryPath),
+                auto *item = new NodeTreeWidgetItem({QString(), QString::fromStdWString(node.registryPath),
                     node.folderPath ? QString::fromStdWString(*node.folderPath) : QString(),
                     node.shellDisplayName ? QString::fromStdWString(*node.shellDisplayName) : QString(), pathStatus, slot});
                 if (node.registryPath == L"BagMRU")

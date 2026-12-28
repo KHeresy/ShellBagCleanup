@@ -131,6 +131,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "windeployqt failed with exit code $LASTEXITCODE."
           }
+          $translationsSource = Join-Path $env:GITHUB_WORKSPACE 'x64\Release\translations'
+          $translationsDest = Join-Path $packageDir 'translations'
+          if (Test-Path $translationsSource) {
+            New-Item -ItemType Directory -Path $translationsDest -Force | Out-Null
+            Copy-Item (Join-Path $translationsSource '*.qm') $translationsDest
+          }
+          $qtBaseZhTw = Join-Path $env:QT_ROOT_DIR 'translations\qtbase_zh_TW.qm'
+          if (Test-Path $qtBaseZhTw) {
+            New-Item -ItemType Directory -Path $translationsDest -Force | Out-Null
+            Copy-Item $qtBaseZhTw $translationsDest
+          }
           Copy-Item 'README.md' $packageDir
           Copy-Item 'ThirdPartyNotices' $packageDir -Recurse
           Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath $archive -Force
