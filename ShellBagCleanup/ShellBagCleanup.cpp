@@ -4,9 +4,11 @@
 #include <QtCore/QDir>
 #include <QtCore/QDateTime>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QMetaObject>
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUuid>
+#include <QtGui/QCloseEvent>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QFileDialog>
@@ -16,13 +18,18 @@
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QTreeWidgetItem>
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <chrono>
+#include <exception>
 #include <stdexcept>
+#include <thread>
+#include <utility>
 
 namespace
 {
@@ -60,6 +67,112 @@ namespace
             return QTreeWidgetItem::operator<(other);
         }
     };
+
+    class NonClosableProgressDialog : public QProgressDialog
+    {
+    public:
+        using QProgressDialog::QProgressDialog;
+
+        void setClosable(bool closable) { canClose = closable; }
+
+        void reject() override
+        {
+            if (canClose) QProgressDialog::reject();
+        }
+
+    protected:
+        void closeEvent(QCloseEvent *event) override
+        {
+            if (canClose) QProgressDialog::closeEvent(event);
+            else event->ignore();
+        }
+
+    private:
+        bool canClose = false;
+    };
+
+    template <typename Work>
+    void runWithProgressDialog(QWidget *parent, const QString &title, const QString &message, Work &&work)
+    {
+        NonClosableProgressDialog dialog(message, QString(), 0, 0, parent);
+        dialog.setWindowTitle(title);
+        dialog.setWindowModality(Qt::WindowModal);
+        dialog.setCancelButton(nullptr);
+        dialog.setMinimumDuration(0);
+        dialog.setAutoClose(false);
+        dialog.setAutoReset(false);
+        dialog.setWindowFlags((dialog.windowFlags() & ~Qt::WindowCloseButtonHint) | Qt::CustomizeWindowHint);
+
+        std::exception_ptr error;
+        std::thread worker([&dialog, &error, &work]() {
+            try
+            {
+                work();
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+            QMetaObject::invokeMethod(&dialog, [&dialog]() {
+                dialog.setClosable(true);
+                dialog.accept();
+            }, Qt::QueuedConnection);
+        });
+
+        dialog.exec();
+        worker.join();
+
+        if (error)
+            std::rethrow_exception(error);
+    }
+
+    template <typename Work>
+    void runWithDeterminateProgressDialog(QWidget *parent, const QString &title, const QString &message,
+        int maximum, Work &&work)
+    {
+        NonClosableProgressDialog dialog(message, QString(), 0, maximum, parent);
+        dialog.setWindowTitle(title);
+        dialog.setWindowModality(Qt::WindowModal);
+        dialog.setCancelButton(nullptr);
+        dialog.setMinimumDuration(0);
+        dialog.setAutoClose(false);
+        dialog.setAutoReset(false);
+        dialog.setWindowFlags((dialog.windowFlags() & ~Qt::WindowCloseButtonHint) | Qt::CustomizeWindowHint);
+
+        std::exception_ptr error;
+        auto lastUpdate = std::chrono::steady_clock::now();
+        const auto reportProgress = [&dialog, maximum, &lastUpdate](int value) {
+            const auto now = std::chrono::steady_clock::now();
+            if (value == maximum || now - lastUpdate >= std::chrono::milliseconds(30))
+            {
+                lastUpdate = now;
+                QMetaObject::invokeMethod(&dialog, [&dialog, value]() {
+                    dialog.setValue(value);
+                }, Qt::QueuedConnection);
+            }
+        };
+
+        std::thread worker([&dialog, &error, &work, &reportProgress]() {
+            try
+            {
+                work(reportProgress);
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+            QMetaObject::invokeMethod(&dialog, [&dialog]() {
+                dialog.setClosable(true);
+                dialog.accept();
+            }, Qt::QueuedConnection);
+        });
+
+        dialog.exec();
+        worker.join();
+
+        if (error)
+            std::rethrow_exception(error);
+    }
 }
 
 ShellBagCleanup::ShellBagCleanup(QWidget *parent)
@@ -380,18 +493,24 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             layout->addWidget(buttons);
             if (dialog.exec() != QDialog::Accepted) return;
 
-            setCursor(Qt::WaitCursor);
+            std::vector<std::wstring> autoSelectedFolders;
             for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
             {
                 const auto *item = ui->nodesTreeWidget->topLevelItem(i);
                 if (item->checkState(0) != Qt::Checked || !autoSelectedMissing.contains(item->text(1))) continue;
-                const auto folder = item->text(2);
-                if (folder.isEmpty() || ShellBagCore::probeFolder(folder.toStdWString()).status != ShellBagCore::FolderProbeStatus::Missing)
-                    throw std::runtime_error("An automatically selected folder is no longer confirmed missing; removal was stopped.");
+                autoSelectedFolders.push_back(item->text(2).toStdWString());
             }
-            applyStarted = true;
-            ShellBagCore::applyCurrentUserRemoval(plan);
-            unsetCursor();
+            runWithProgressDialog(this, tr("Removing entries"),
+                tr("Removing selected ShellBag entries... Please wait."),
+                [&autoSelectedFolders, &applyStarted, &plan]() {
+                    for (const auto &folder : autoSelectedFolders)
+                    {
+                        if (folder.empty() || ShellBagCore::probeFolder(folder).status != ShellBagCore::FolderProbeStatus::Missing)
+                            throw std::runtime_error("An automatically selected folder is no longer confirmed missing; removal was stopped.");
+                    }
+                    applyStarted = true;
+                    ShellBagCore::applyCurrentUserRemoval(plan);
+                });
             invalidateScan();
             QMessageBox::information(this, tr("Removal completed"),
                 tr("The confirmed removal completed. No backup was created by this operation.\n\n"
@@ -492,24 +611,53 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
     });
 
     connect(ui->selectMissingButton, &QPushButton::clicked, this, [this, updateSelection]() {
+        struct ProbeEntry
+        {
+            int row = 0;
+            QString registryPath;
+            QString folderPath;
+            std::optional<ShellBagCore::FolderProbeResult> result;
+        };
+
+        std::vector<ProbeEntry> entries;
+        for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+        {
+            auto *item = ui->nodesTreeWidget->topLevelItem(i);
+            if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
+            entries.push_back({i, item->text(1), item->text(2), std::nullopt});
+        }
+
+        if (!entries.empty())
+        {
+            runWithDeterminateProgressDialog(this, tr("Checking folders"),
+                tr("Checking whether folders still exist... Please wait."),
+                static_cast<int>(entries.size()),
+                [&entries](const auto &reportProgress) {
+                    for (std::size_t idx = 0; idx < entries.size(); ++idx)
+                    {
+                        if (!entries[idx].folderPath.isEmpty())
+                            entries[idx].result = ShellBagCore::probeFolder(entries[idx].folderPath.toStdWString());
+                        reportProgress(static_cast<int>(idx + 1));
+                    }
+                });
+        }
+
         int selected = 0, alreadySelected = 0, exists = 0, skipped = 0;
         QStringList details;
         const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
         ui->nodesTreeWidget->setSortingEnabled(false);
-        setCursor(Qt::WaitCursor);
         {
             const QSignalBlocker blocker(ui->nodesTreeWidget);
-            for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+            for (const auto &entry : entries)
             {
-                auto *item = ui->nodesTreeWidget->topLevelItem(i);
-                if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
-                const auto path = item->text(2);
+                auto *item = ui->nodesTreeWidget->topLevelItem(entry.row);
+                if (!item || !item->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
                 QString reason;
-                if (path.isEmpty())
+                if (entry.folderPath.isEmpty())
                     reason = tr("Filesystem path unavailable");
                 else
                 {
-                    const auto result = ShellBagCore::probeFolder(path.toStdWString());
+                    const auto &result = *entry.result;
                     switch (result.status)
                     {
                     case ShellBagCore::FolderProbeStatus::Exists:
@@ -519,7 +667,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                         if (item->checkState(0) == Qt::Checked) ++alreadySelected;
                         else {
                             item->setCheckState(0, Qt::Checked);
-                            autoSelectedMissing.insert(item->text(1));
+                            autoSelectedMissing.insert(entry.registryPath);
                             ++selected;
                         }
                         continue;
@@ -538,11 +686,10 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                     }
                 }
                 ++skipped;
-                details << tr("%1: %2%3").arg(item->text(1), reason,
-                    path.isEmpty() ? QString() : tr(" - %1").arg(path));
+                details << tr("%1: %2%3").arg(entry.registryPath, reason,
+                    entry.folderPath.isEmpty() ? QString() : tr(" - %1").arg(entry.folderPath));
             }
         }
-        unsetCursor();
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
         updateSelection();
         QMessageBox message(QMessageBox::Information, tr("Select missing folders"),
@@ -603,12 +750,20 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->diagnosticsTextEdit->clear();
         try
         {
-            const auto before = ShellBagCore::captureCurrentUserSnapshot();
-            scanResult = ShellBagCore::scanCurrentUser();
-            const auto after = ShellBagCore::captureCurrentUserSnapshot();
+            ShellBagCore::RegistrySnapshot before;
+            ShellBagCore::ScanResult scanned;
+            ShellBagCore::RegistrySnapshot after;
+            runWithProgressDialog(this, tr("Scanning registry"),
+                tr("Scanning ShellBag registry entries... Please wait."),
+                [&before, &scanned, &after]() {
+                    before = ShellBagCore::captureCurrentUserSnapshot();
+                    scanned = ShellBagCore::scanCurrentUser();
+                    after = ShellBagCore::captureCurrentUserSnapshot();
+                });
+            scanResult = std::move(scanned);
             const auto &result = *scanResult;
             if (before == after && result.diagnostics.empty())
-                scanSnapshot = before;
+                scanSnapshot = std::move(before);
             std::size_t resolvedPaths = 0;
             std::size_t shellNames = 0;
             for (const auto &node : result.nodes)
