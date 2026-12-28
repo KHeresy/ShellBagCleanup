@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate release tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,7 +41,40 @@ jobs:
           msbuild-architecture: x64
 
       - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) {
+            throw 'Could not locate a Visual Studio installation with MSVC x64 tools.'
+          }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          $before = @{}
+          Get-ChildItem Env: | ForEach-Object { $before[$_.Name.ToUpperInvariant()] = $_.Value }
+          $lines = cmd.exe /c "`"$vcvars`" >nul && set"
+          if ($LASTEXITCODE -ne 0) {
+            throw "vcvars64.bat failed with exit code $LASTEXITCODE."
+          }
+          foreach ($line in $lines) {
+            $index = $line.IndexOf('=')
+            if ($index -le 0) { continue }
+            $name = $line.Substring(0, $index)
+            $value = $line.Substring($index + 1)
+            $key = $name.ToUpperInvariant()
+            if ($key -eq 'PATH') {
+              $oldPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+              if ($before.ContainsKey('PATH')) {
+                foreach ($p in ($before['PATH'] -split ';')) { if ($p) { [void]$oldPaths.Add($p) } }
+              }
+              $newPaths = @($value -split ';' | Where-Object { $_ -and -not $oldPaths.Contains($_) })
+              if ($newPaths.Count -gt 0) {
+                $newPaths | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              }
+            } elseif (-not $before.ContainsKey($key) -or $before[$key] -ne $value) {
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
+          }
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -148,7 +181,7 @@ jobs:
 
       - name: Upload release package
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ShellBagCleanup-${{ github.ref_name }}-Windows-x64
           path: ShellBagCleanup-${{ github.ref_name }}-Windows-x64.zip
@@ -164,7 +197,7 @@ jobs:
 
     steps:
       - name: Download release package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: ShellBagCleanup-${{ github.ref_name }}-Windows-x64
 
@@ -178,7 +211,7 @@ jobs:
           fi
 
       - name: Checkout HeresyApps
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: KHeresy/HeresyApps
           ref: main
@@ -213,7 +246,7 @@ jobs:
           PY
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ShellBagCleanup ${{ github.ref_name }}
