@@ -57,17 +57,42 @@ namespace ShellBagCore
 	// Callers must separately validate the selection's intended folder criteria.
 	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
 		const std::vector<std::wstring>& selectedPaths);
+	struct SkippedNode
+	{
+		std::wstring registryPath;
+		std::wstring reason;
+	};
+
+	struct SkipChangedRebaseResult
+	{
+		std::optional<RemovalPlan> plan;
+		std::vector<SkippedNode> skippedNodes;
+	};
+
+	struct ApplyRemovalResult
+	{
+		std::vector<std::wstring> removedNodePaths;
+		std::vector<std::uint32_t> removedBagSlots;
+		std::vector<SkippedNode> skippedNodes;
+	};
+
 	// Replans against current data while preserving selected identities and contents,
 	// and the set and contents of slots scheduled for deletion; cleared NodeSlots
 	// bytes are recomputed from current data.
 	RemovalPlan rebaseRemovalPlan(const RemovalPlan& plan, const RegistrySnapshot& current);
+	// Like rebaseRemovalPlan, but skips selected nodes whose identity, contents,
+	// ancestors, or Bags slot changed since plan.before (along with affected ancestors
+	// and nodes whose slot reference changed). Returns nullopt plan if nothing remains.
+	SkipChangedRebaseResult rebaseRemovalPlanSkippingChanged(const RemovalPlan& plan,
+		const RegistrySnapshot& current);
 	// Checks the affected keys, parent indices, and cleared NodeSlots bytes after a
 	// successful commit.
 	bool removalResultMatches(const RemovalPlan& plan, const RegistrySnapshot& current);
 	// Applies the validated plan in a registry transaction without creating a backup.
-	// Users may optionally export .reg backups separately. A post-commit verification
-	// failure may mean changes committed.
-	void applyCurrentUserRemoval(const RemovalPlan& plan);
+	// When skipChanged is true, changed selected nodes are skipped before applying the
+	// remaining safe subset. Users may optionally export .reg backups separately. A
+	// post-commit verification failure may mean changes committed.
+	ApplyRemovalResult applyCurrentUserRemoval(const RemovalPlan& plan, bool skipChanged = false);
 
 	struct Node
 	{

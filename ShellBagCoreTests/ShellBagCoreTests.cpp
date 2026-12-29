@@ -738,6 +738,26 @@ namespace
 		changed = original;
 		changed.keys.at(L"Bags\\6\\Shell").values.at(L"Mode").data[0] ^= 1;
 		rejectsRebase("changed target Bags", changed);
+
+		{
+			const auto skippedAll = rebaseRemovalPlanSkippingChanged(plan, changed);
+			if (skippedAll.plan.has_value() || skippedAll.skippedNodes.size() != 2)
+			{
+				std::cerr << "FAIL: skip-changed should skip descendant and ancestor when slot changed\n";
+				++failures;
+			}
+			const auto multiPlan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3", L"BagMRU\\1"});
+			auto oneChanged = original;
+			oneChanged.keys.at(L"Bags\\6\\Shell").values.at(L"Mode").data[0] ^= 1;
+			const auto skippedPartial = rebaseRemovalPlanSkippingChanged(multiPlan, oneChanged);
+			if (!skippedPartial.plan.has_value() ||
+				skippedPartial.plan->removedNodePaths != std::vector<std::wstring>{L"BagMRU\\1"} ||
+				skippedPartial.skippedNodes.size() != 2)
+			{
+				std::cerr << "FAIL: skip-changed should keep untouched selected sibling\n";
+				++failures;
+			}
+		}
 		changed = original;
 		changed.keys.at(L"BagMRU\\1").values.at(L"NodeSlot").data[0] = 6;
 		rejectsRebase("new reference to target slot", changed);

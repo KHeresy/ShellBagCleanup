@@ -4,86 +4,86 @@
 <context>
     <name>ShellBagCleanup</name>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="214"/>
+        <location filename="../ShellBagCleanup.cpp" line="217"/>
         <source>Selected: %1 (selection only; nothing is deleted)</source>
         <translation>已選取：%1（僅選取；不會刪除任何資料）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="240"/>
+        <location filename="../ShellBagCleanup.cpp" line="243"/>
         <source>Enter absolute folder paths separated by semicolons. Invalid entries prevent preview and removal.</source>
         <translation>請輸入以分號分隔的資料夾絕對路徑。無效項目會阻止預覽與移除。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="243"/>
-        <location filename="../ShellBagCleanup.cpp" line="321"/>
+        <location filename="../ShellBagCleanup.cpp" line="246"/>
+        <location filename="../ShellBagCleanup.cpp" line="324"/>
         <source>Could not save folder path settings.</source>
         <translation>無法儲存資料夾路徑設定。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="314"/>
+        <location filename="../ShellBagCleanup.cpp" line="317"/>
         <source>Matched for removal: %1; excluded: %2. Exclusions take precedence.</source>
         <translation>符合移除條件：%1；已排除：%2。排除規則優先。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="369"/>
+        <location filename="../ShellBagCleanup.cpp" line="418"/>
         <source>BagMRU key: %1</source>
         <translation>BagMRU 機碼：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="370"/>
+        <location filename="../ShellBagCleanup.cpp" line="419"/>
         <source>Folder path: %1</source>
         <translation>資料夾路徑：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="371"/>
-        <location filename="../ShellBagCleanup.cpp" line="373"/>
-        <location filename="../ShellBagCleanup.cpp" line="455"/>
+        <location filename="../ShellBagCleanup.cpp" line="420"/>
+        <location filename="../ShellBagCleanup.cpp" line="422"/>
+        <location filename="../ShellBagCleanup.cpp" line="505"/>
         <source>Unavailable</source>
         <translation>無法取得</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="372"/>
+        <location filename="../ShellBagCleanup.cpp" line="421"/>
         <source>Shell name: %1</source>
         <translation>Shell 名稱：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="374"/>
+        <location filename="../ShellBagCleanup.cpp" line="423"/>
         <source>NodeSlot: %1</source>
         <translation>NodeSlot：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="374"/>
-        <location filename="../ShellBagCleanup.cpp" line="773"/>
+        <location filename="../ShellBagCleanup.cpp" line="423"/>
+        <location filename="../ShellBagCleanup.cpp" line="864"/>
         <source>None</source>
         <translation>無</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="375"/>
+        <location filename="../ShellBagCleanup.cpp" line="424"/>
         <source>Unselected descendants: %1</source>
         <translation>未選取的子孫節點：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="377"/>
+        <location filename="../ShellBagCleanup.cpp" line="426"/>
         <source>  Retain: %1</source>
         <translation>  保留：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="380"/>
+        <location filename="../ShellBagCleanup.cpp" line="429"/>
         <source>Unselected nodes referencing this slot: %1</source>
         <translation>參照此 slot 的未選取節點：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="382"/>
+        <location filename="../ShellBagCleanup.cpp" line="431"/>
         <source>  Retain reference: %1</source>
         <translation>  保留參照：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="387"/>
+        <location filename="../ShellBagCleanup.cpp" line="436"/>
         <source>Selection preview (read-only)</source>
         <translation>選取預覽（唯讀）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="390"/>
+        <location filename="../ShellBagCleanup.cpp" line="439"/>
         <source>Selected: %1; scan diagnostics: %2. This is not an executable deletion plan.
 Unselected descendants must be retained; slots referenced by unselected nodes must not be deleted.
 The scan may be stale or incomplete. No registry data or files will be changed.</source>
@@ -92,32 +92,32 @@ The scan may be stale or incomplete. No registry data or files will be changed.<
 掃描結果可能已過時或不完整。不會變更任何登錄資料或檔案。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="408"/>
+        <location filename="../ShellBagCleanup.cpp" line="457"/>
         <source>Preview failed</source>
         <translation>預覽失敗</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="421"/>
+        <location filename="../ShellBagCleanup.cpp" line="471"/>
         <source>Results invalidated. Rescan before removing anything.</source>
         <translation>掃描結果已失效。移除任何項目前請重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="428"/>
+        <location filename="../ShellBagCleanup.cpp" line="478"/>
         <source>Removal failed or could not be verified. Registry changes may have committed. This operation does not create backups; do not assume that nothing changed.</source>
         <translation>移除失敗或無法驗證。登錄變更可能已提交。此操作不會建立備份；請勿假設沒有任何變更。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="429"/>
+        <location filename="../ShellBagCleanup.cpp" line="479"/>
         <source>Removal was not started; no registry changes were made by this attempt.</source>
         <translation>移除尚未開始；此次嘗試未變更任何登錄資料。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="430"/>
+        <location filename="../ShellBagCleanup.cpp" line="480"/>
         <source>Removal failed; rescan required</source>
         <translation>移除失敗；需要重新掃描</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="431"/>
+        <location filename="../ShellBagCleanup.cpp" line="481"/>
         <source>
 
 %1
@@ -130,90 +130,129 @@ Rescan before another removal.</source>
 再次移除前請重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="445"/>
+        <location filename="../ShellBagCleanup.cpp" line="495"/>
         <source>Selected nodes to remove: %1</source>
         <translation>要移除的選取節點：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="446"/>
+        <location filename="../ShellBagCleanup.cpp" line="496"/>
         <source>Bags slots to remove: %1</source>
         <translation>要移除的 Bags slot：%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="447"/>
+        <location filename="../ShellBagCleanup.cpp" line="497"/>
         <source>Selected nodes and folder paths:</source>
         <translation>選取的節點與資料夾路徑：</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="454"/>
+        <location filename="../ShellBagCleanup.cpp" line="504"/>
         <source>  %1
     Folder: %2</source>
         <translation>  %1
     資料夾：%2</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="457"/>
+        <location filename="../ShellBagCleanup.cpp" line="507"/>
         <source>Registry paths affected (relative to the ShellBag roots):</source>
         <translation>受影響的登錄路徑（相對於 ShellBag 根機碼）：</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="462"/>
+        <location filename="../ShellBagCleanup.cpp" line="512"/>
         <source>  %1%2</source>
         <translation>  %1%2</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="463"/>
+        <location filename="../ShellBagCleanup.cpp" line="513"/>
         <source> (removed)</source>
         <translation>（已移除）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="463"/>
+        <location filename="../ShellBagCleanup.cpp" line="513"/>
         <source> (modified)</source>
         <translation>（已修改）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="466"/>
+        <location filename="../ShellBagCleanup.cpp" line="516"/>
         <source>  %1 (added)</source>
         <translation>  %1（已新增）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="467"/>
+        <location filename="../ShellBagCleanup.cpp" line="517"/>
         <source>Removed Bag slots:</source>
         <translation>移除的 Bag slot：</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="468"/>
+        <location filename="../ShellBagCleanup.cpp" line="518"/>
         <source>  Bags\%1</source>
         <translation>  Bags\%1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="471"/>
-        <location filename="../ShellBagCleanup.cpp" line="489"/>
+        <location filename="../ShellBagCleanup.cpp" line="521"/>
+        <location filename="../ShellBagCleanup.cpp" line="542"/>
         <source>Confirm removal</source>
         <translation>確認移除</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="474"/>
+        <location filename="../ShellBagCleanup.cpp" line="524"/>
         <source>EXPERIMENTAL: use only in Windows Sandbox or a disposable test account. This permanently removes the listed registry data and its folder view settings. Unrelated changes may be preserved and the parent MRU order recalculated from current data. No backup is created by this operation. Use Export backup... first if you want REG backups; both files should be kept together. Manual REG import merges data and may overwrite newer settings or leave conflicts; there is no automatic restore. Removed slots clear their NodeSlots byte as Explorer does, but capacity reuse is not guaranteed. A commit may complete even if a later verification fails. Exports are not an atomic snapshot and do not preserve key permissions. Use only in Windows Sandbox or a disposable test account.</source>
         <translation>實驗性功能：請僅在 Windows Sandbox 或可丟棄的測試帳戶中使用。此操作將永久移除列出的登錄資料及其資料夾檢視設定。無關的變更可能會保留，且父層 MRU 順序將依目前資料重新計算。此操作不會建立備份；如需 REG 備份，請先使用「匯出備份...」，並將兩個檔案一起保存。手動匯入 REG 會合併資料，可能會覆蓋較新的設定或留下衝突；本程式沒有自動還原功能。移除 slot 時會比照檔案總管清除對應的 NodeSlots byte，但不保證容量會被重用。即使後續驗證失敗，交易仍可能已完成提交。匯出不是原子快照，也不會保留機碼權限。請僅在 Windows Sandbox 或可丟棄的測試帳戶中使用。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="504"/>
+        <location filename="../ShellBagCleanup.cpp" line="539"/>
+        <source>Skip items changed since the scan and continue with remaining safe items</source>
+        <translation>略過掃描後已變更的項目並繼續移除其餘安全項目</translation>
+    </message>
+    <message>
+        <location filename="../ShellBagCleanup.cpp" line="559"/>
         <source>Removing entries</source>
         <translation>正在移除項目</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="505"/>
+        <location filename="../ShellBagCleanup.cpp" line="560"/>
         <source>Removing selected ShellBag entries... Please wait.</source>
         <translation>正在移除選取的 ShellBag 項目... 請稍候。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="516"/>
+        <location filename="../ShellBagCleanup.cpp" line="575"/>
+        <location filename="../ShellBagCleanup.cpp" line="588"/>
+        <source>%1: %2</source>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <location filename="../ShellBagCleanup.cpp" line="577"/>
+        <source>No items removed</source>
+        <translation>未移除任何項目</translation>
+    </message>
+    <message>
+        <location filename="../ShellBagCleanup.cpp" line="578"/>
+        <source>All %1 selected items changed since the scan and were skipped. No registry changes were made.
+
+Rescan before another removal.</source>
+        <translation>所有 %1 個選取項目在掃描後均已變更，已全部略過。未變更任何登錄資料。
+
+再次移除前請重新掃描。</translation>
+    </message>
+    <message>
+        <location filename="../ShellBagCleanup.cpp" line="590"/>
+        <location filename="../ShellBagCleanup.cpp" line="603"/>
         <source>Removal completed</source>
         <translation>移除完成</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="517"/>
+        <location filename="../ShellBagCleanup.cpp" line="591"/>
+        <source>Removed nodes: %1
+Removed Bag slots: %2
+Skipped changed nodes: %3
+
+No backup was created by this operation. If you exported REG backups separately, they can be imported manually but may conflict with newer settings. There is no automatic restore. Rescan before another removal.</source>
+        <translation>已移除節點：%1
+已移除 Bag slot：%2
+已略過的變更項目：%3
+
+此操作未建立備份。若您曾另行匯出 REG 備份，可手動匯入，但可能與較新的設定衝突。本程式沒有自動還原功能。再次移除前請重新掃描。</translation>
+    </message>
+    <message>
+        <location filename="../ShellBagCleanup.cpp" line="604"/>
         <source>The confirmed removal completed. No backup was created by this operation.
 
 If you exported REG backups separately, they can be imported manually but may conflict with newer settings. There is no automatic restore. Rescan before another removal.</source>
@@ -222,22 +261,22 @@ If you exported REG backups separately, they can be imported manually but may co
 若您曾另行匯出 REG 備份，可手動匯入，但可能與較新的設定衝突。本程式沒有自動還原功能。再次移除前請重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="527"/>
+        <location filename="../ShellBagCleanup.cpp" line="615"/>
         <source>An unknown error occurred.</source>
         <translation>發生未知的錯誤。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="565"/>
+        <location filename="../ShellBagCleanup.cpp" line="655"/>
         <source>Choose a backup location</source>
         <translation>選擇備份位置</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="576"/>
+        <location filename="../ShellBagCleanup.cpp" line="666"/>
         <source>Backup exported</source>
         <translation>備份已匯出</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="577"/>
+        <location filename="../ShellBagCleanup.cpp" line="667"/>
         <source>BagMRU.reg and Bags.reg were exported to:
 %1
 
@@ -248,12 +287,12 @@ Keep both files together in a protected location. The exports are not an atomic 
 請將兩個檔案一起保存在受保護的位置。此匯出並非原子快照。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="584"/>
+        <location filename="../ShellBagCleanup.cpp" line="674"/>
         <source>Backup incomplete</source>
         <translation>備份未完成</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="585"/>
+        <location filename="../ShellBagCleanup.cpp" line="675"/>
         <source>The backup could not be completed. Any files already created have been retained at:
 %1
 
@@ -264,67 +303,67 @@ Keep both files together in a protected location. The exports are not an atomic 
 %2</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="592"/>
+        <location filename="../ShellBagCleanup.cpp" line="682"/>
         <source>About</source>
         <translation>關於</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="595"/>
+        <location filename="../ShellBagCleanup.cpp" line="685"/>
         <source>&lt;h3&gt;%1 %2&lt;/h3&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/KHeresy/ShellBagCleanup&quot;&gt;GitHub project&lt;/a&gt;&lt;/p&gt;&lt;p&gt;Selective cleanup of Windows Explorer folder view settings.&lt;/p&gt;&lt;hr&gt;&lt;p&gt;This application uses Qt %3 (Core, Gui, Widgets), licensed under LGPLv3.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://www.gnu.org/licenses/lgpl-3.0.html&quot;&gt;GNU LGPL v3 license&lt;/a&gt;&lt;br&gt;&lt;a href=&quot;https://doc.qt.io/qt-6.11/licensing.html&quot;&gt;Qt licensing information&lt;/a&gt;&lt;/p&gt;</source>
         <translation>&lt;h3&gt;%1 %2&lt;/h3&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/KHeresy/ShellBagCleanup&quot;&gt;GitHub 專案&lt;/a&gt;&lt;/p&gt;&lt;p&gt;選擇性清理 Windows 檔案總管資料夾檢視設定。&lt;/p&gt;&lt;hr&gt;&lt;p&gt;本應用程式使用 Qt %3（Core、Gui、Widgets），依 LGPLv3 條款授權。&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://www.gnu.org/licenses/lgpl-3.0.html&quot;&gt;GNU LGPL v3 授權條款&lt;/a&gt;&lt;br&gt;&lt;a href=&quot;https://doc.qt.io/qt-6.11/licensing.html&quot;&gt;Qt 授權資訊&lt;/a&gt;&lt;/p&gt;</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="633"/>
+        <location filename="../ShellBagCleanup.cpp" line="723"/>
         <source>Checking folders</source>
         <translation>正在檢查資料夾</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="634"/>
+        <location filename="../ShellBagCleanup.cpp" line="724"/>
         <source>Checking whether folders still exist... Please wait.</source>
         <translation>正在檢查資料夾是否仍然存在... 請稍候。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="658"/>
+        <location filename="../ShellBagCleanup.cpp" line="748"/>
         <source>Filesystem path unavailable</source>
         <translation>無法取得檔案系統路徑</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="676"/>
+        <location filename="../ShellBagCleanup.cpp" line="766"/>
         <source>Unsupported path or non-fixed drive</source>
         <translation>不支援的路徑或非固定式磁碟</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="679"/>
+        <location filename="../ShellBagCleanup.cpp" line="769"/>
         <source>Reparse point in path</source>
         <translation>路徑包含重新解析點</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="682"/>
+        <location filename="../ShellBagCleanup.cpp" line="772"/>
         <source>Path component is not a directory</source>
         <translation>路徑元件不是目錄</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="685"/>
+        <location filename="../ShellBagCleanup.cpp" line="775"/>
         <source>Filesystem query failed (Windows error %1)</source>
         <translation>檔案系統查詢失敗（Windows 錯誤 %1）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="690"/>
+        <location filename="../ShellBagCleanup.cpp" line="780"/>
         <source>%1: %2%3</source>
         <translation>%1：%2%3</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="691"/>
+        <location filename="../ShellBagCleanup.cpp" line="781"/>
         <source> - %1</source>
         <translation> - %1</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="696"/>
+        <location filename="../ShellBagCleanup.cpp" line="786"/>
         <source>Select missing folders</source>
         <translation>選取不存在的資料夾</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="697"/>
+        <location filename="../ShellBagCleanup.cpp" line="787"/>
         <source>Newly selected: %1
 Already selected and missing: %2
 Existing folders: %3
@@ -339,119 +378,119 @@ Existing selections were retained. No data was deleted. Results reflect the time
 現有選取已保留。未刪除任何資料。結果僅反映檢查當下的狀態。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="712"/>
+        <location filename="../ShellBagCleanup.cpp" line="802"/>
         <source>Select all sub-items</source>
         <translation>選取所有子項目</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="713"/>
+        <location filename="../ShellBagCleanup.cpp" line="803"/>
         <source>Select all subfolders</source>
         <translation>選取所有子資料夾</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="716"/>
+        <location filename="../ShellBagCleanup.cpp" line="806"/>
         <source>Select all subfolders (folder path unavailable)</source>
         <translation>選取所有子資料夾（無法取得資料夾路徑）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="740"/>
+        <location filename="../ShellBagCleanup.cpp" line="830"/>
         <source>Rescan registry</source>
         <translation>重新掃描登錄</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="741"/>
+        <location filename="../ShellBagCleanup.cpp" line="831"/>
         <source>Rescanning clears the checked items. Continue?</source>
         <translation>重新掃描會清除已勾選的項目。是否繼續？</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="757"/>
+        <location filename="../ShellBagCleanup.cpp" line="848"/>
         <source>Scanning registry</source>
         <translation>正在掃描登錄</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="758"/>
+        <location filename="../ShellBagCleanup.cpp" line="849"/>
         <source>Scanning ShellBag registry entries... Please wait.</source>
         <translation>正在掃描 ShellBag 登錄項目... 請稍候。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="778"/>
+        <location filename="../ShellBagCleanup.cpp" line="869"/>
         <source>Resolved</source>
         <translation>已解析</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="782"/>
+        <location filename="../ShellBagCleanup.cpp" line="873"/>
         <source>Non-filesystem Shell item</source>
         <translation>非檔案系統 Shell 項目</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="785"/>
+        <location filename="../ShellBagCleanup.cpp" line="876"/>
         <source>Filesystem item; path conversion failed</source>
         <translation>檔案系統項目；路徑轉換失敗</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="788"/>
+        <location filename="../ShellBagCleanup.cpp" line="879"/>
         <source>Shell details unavailable</source>
         <translation>無法取得 Shell 詳細資訊</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="791"/>
+        <location filename="../ShellBagCleanup.cpp" line="882"/>
         <source>Invalid Shell item list</source>
         <translation>無效的 Shell 項目清單</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="794"/>
+        <location filename="../ShellBagCleanup.cpp" line="885"/>
         <source>Missing child item data</source>
         <translation>缺少子項目資料</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="797"/>
+        <location filename="../ShellBagCleanup.cpp" line="888"/>
         <source>Parent PIDL unavailable</source>
         <translation>無法取得父層 PIDL</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="806"/>
+        <location filename="../ShellBagCleanup.cpp" line="897"/>
         <source>The BagMRU root cannot be selected.</source>
         <translation>無法選取 BagMRU 根節點。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="822"/>
+        <location filename="../ShellBagCleanup.cpp" line="913"/>
         <source>%1 (default)</source>
         <translation>%1（預設）</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="840"/>
+        <location filename="../ShellBagCleanup.cpp" line="931"/>
         <source>BagMRU nodes: %1; filesystem paths resolved: %2; Shell names: %3; numeric Bags: %4; diagnostics: %5.</source>
         <translation>BagMRU 節點：%1；已解析檔案系統路徑：%2；Shell 名稱：%3；數值 Bags：%4；診斷：%5。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="844"/>
+        <location filename="../ShellBagCleanup.cpp" line="935"/>
         <source> Removal unavailable; rescan required.</source>
         <translation> 無法移除；需要重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="847"/>
+        <location filename="../ShellBagCleanup.cpp" line="938"/>
         <source>Rescan required</source>
         <translation>需要重新掃描</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="848"/>
+        <location filename="../ShellBagCleanup.cpp" line="939"/>
         <source>The registry snapshot changed during scanning or the scan reported diagnostics. These results cannot be used for removal. Rescan before removing anything.</source>
         <translation>掃描期間登錄快照已變更，或掃描回報了診斷資訊。這些結果無法用於移除。移除任何項目前請重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="863"/>
-        <location filename="../ShellBagCleanup.cpp" line="873"/>
+        <location filename="../ShellBagCleanup.cpp" line="954"/>
+        <location filename="../ShellBagCleanup.cpp" line="964"/>
         <source>Scan failed; no results are available. Rescan is required.</source>
         <translation>掃描失敗；沒有可用結果。需要重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="864"/>
-        <location filename="../ShellBagCleanup.cpp" line="874"/>
+        <location filename="../ShellBagCleanup.cpp" line="955"/>
+        <location filename="../ShellBagCleanup.cpp" line="965"/>
         <source>Scan failed</source>
         <translation>掃描失敗</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="865"/>
+        <location filename="../ShellBagCleanup.cpp" line="956"/>
         <source>%1
 
 Rescan before removing anything.</source>
@@ -460,7 +499,7 @@ Rescan before removing anything.</source>
 移除任何項目前請重新掃描。</translation>
     </message>
     <message>
-        <location filename="../ShellBagCleanup.cpp" line="874"/>
+        <location filename="../ShellBagCleanup.cpp" line="965"/>
         <source>An unknown error occurred. Rescan is required.</source>
         <translation>發生未知的錯誤。需要重新掃描。</translation>
     </message>

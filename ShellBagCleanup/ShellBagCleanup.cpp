@@ -10,6 +10,7 @@
 #include <QtCore/QUuid>
 #include <QtGui/QCloseEvent>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QFileDialog>
@@ -534,6 +535,9 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             details->setReadOnly(true);
             details->setPlainText(lines.join(QLatin1Char('\n')));
             layout->addWidget(details);
+            auto *skipChangedCheckBox = new QCheckBox(
+                tr("Skip items changed since the scan and continue with remaining safe items"), &dialog);
+            layout->addWidget(skipChangedCheckBox);
             auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
             auto *confirm = buttons->addButton(tr("Confirm removal"), QDialogButtonBox::AcceptRole);
             confirm->setAutoDefault(false);
@@ -543,6 +547,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             layout->addWidget(buttons);
             if (dialog.exec() != QDialog::Accepted) return;
 
+            const bool skipChanged = skipChangedCheckBox->isChecked();
             std::vector<std::wstring> autoSelectedFolders;
             for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
             {
@@ -550,22 +555,56 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                 if (item->checkState(0) != Qt::Checked || !autoSelectedMissing.contains(item->text(1))) continue;
                 autoSelectedFolders.push_back(item->text(2).toStdWString());
             }
+            ShellBagCore::ApplyRemovalResult removalResult;
             runWithProgressDialog(this, tr("Removing entries"),
                 tr("Removing selected ShellBag entries... Please wait."),
-                [&autoSelectedFolders, &applyStarted, &plan]() {
+                [&autoSelectedFolders, &applyStarted, &plan, skipChanged, &removalResult]() {
                     for (const auto &folder : autoSelectedFolders)
                     {
                         if (folder.empty() || ShellBagCore::probeFolder(folder).status != ShellBagCore::FolderProbeStatus::Missing)
                             throw std::runtime_error("An automatically selected folder is no longer confirmed missing; removal was stopped.");
                     }
                     applyStarted = true;
-                    ShellBagCore::applyCurrentUserRemoval(plan);
+                    removalResult = ShellBagCore::applyCurrentUserRemoval(plan, skipChanged);
                 });
             invalidateScan();
-            QMessageBox::information(this, tr("Removal completed"),
-                tr("The confirmed removal completed. No backup was created by this operation.\n\n"
-                   "If you exported REG backups separately, they can be imported manually but may conflict with newer settings. "
-                   "There is no automatic restore. Rescan before another removal."));
+            if (removalResult.removedNodePaths.empty() && !removalResult.skippedNodes.empty())
+            {
+                QStringList skippedDetails;
+                for (const auto &entry : removalResult.skippedNodes)
+                    skippedDetails << tr("%1: %2").arg(QString::fromStdWString(entry.registryPath),
+                        QString::fromStdWString(entry.reason));
+                QMessageBox message(QMessageBox::Information, tr("No items removed"),
+                    tr("All %1 selected items changed since the scan and were skipped. No registry changes were made.\n\n"
+                       "Rescan before another removal.").arg(removalResult.skippedNodes.size()),
+                    QMessageBox::Ok, this);
+                message.setDetailedText(skippedDetails.join(QLatin1Char('\n')));
+                message.exec();
+            }
+            else if (!removalResult.skippedNodes.empty())
+            {
+                QStringList skippedDetails;
+                for (const auto &entry : removalResult.skippedNodes)
+                    skippedDetails << tr("%1: %2").arg(QString::fromStdWString(entry.registryPath),
+                        QString::fromStdWString(entry.reason));
+                QMessageBox message(QMessageBox::Information, tr("Removal completed"),
+                    tr("Removed nodes: %1\nRemoved Bag slots: %2\nSkipped changed nodes: %3\n\n"
+                       "No backup was created by this operation. If you exported REG backups separately, they can be imported manually "
+                       "but may conflict with newer settings. There is no automatic restore. Rescan before another removal.")
+                        .arg(removalResult.removedNodePaths.size())
+                        .arg(removalResult.removedBagSlots.size())
+                        .arg(removalResult.skippedNodes.size()),
+                    QMessageBox::Ok, this);
+                message.setDetailedText(skippedDetails.join(QLatin1Char('\n')));
+                message.exec();
+            }
+            else
+            {
+                QMessageBox::information(this, tr("Removal completed"),
+                    tr("The confirmed removal completed. No backup was created by this operation.\n\n"
+                       "If you exported REG backups separately, they can be imported manually but may conflict with newer settings. "
+                       "There is no automatic restore. Rescan before another removal."));
+            }
         }
         catch (const std::exception &error)
         {
