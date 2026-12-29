@@ -6,6 +6,14 @@
 
 格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [0.1.3] - 2026-12-29
+
+### Added
+
+- 新增英文版 `README.en.md` 與 `CHANGELOG.en.md`，並於中英文文件頂端加入語言切換連結。
+- 掃描摘要顯示 `BagMRU Size` 上限與目前 `numeric Bags` 使用比例（未設定時以預設值 `5000` 計算）；超過 80% 顯示黃色，超過 90% 顯示紅色。
+- 掃描結果清單支援 `Shift` 多選（包含 `Shift` / `Ctrl` 反白多列，以及按住 `Shift` 點擊核取方塊進行範圍勾選／取消勾選）。
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

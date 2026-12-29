@@ -91,6 +91,7 @@ namespace ShellBagCore
 	{
 		std::vector<Node> nodes;
 		std::size_t bagCount = 0;
+		std::optional<std::uint32_t> bagMruSize;
 		std::vector<Diagnostic> diagnostics;
 	};
 

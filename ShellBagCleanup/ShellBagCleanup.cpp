@@ -9,6 +9,7 @@
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUuid>
 #include <QtGui/QCloseEvent>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QFileDialog>
@@ -193,6 +194,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
     connect(ui->diagnosticsTextEdit, &QPlainTextEdit::textChanged, this, updateDiagnosticsVisibility);
     updateDiagnosticsVisibility();
 
+    ui->nodesTreeWidget->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto *header = ui->nodesTreeWidget->header();
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(false);
@@ -342,11 +344,57 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             applyFolderRules();
         });
 
+    connect(ui->nodesTreeWidget, &QTreeWidget::itemClicked, this,
+        [](QTreeWidgetItem *item, int column) {
+            if (!item || column == 0 || !item->flags().testFlag(Qt::ItemIsUserCheckable)) return;
+            const auto newState = item->checkState(0) == Qt::Checked ? Qt::Unchecked : Qt::Checked;
+            item->setCheckState(0, newState);
+        });
+
     connect(ui->nodesTreeWidget, &QTreeWidget::itemChanged, this,
         [this, updateSelection](QTreeWidgetItem *item, int column) {
             if (column == 0) {
-                autoSelectedMissing.remove(item->text(1));
-                pathRuleSelectedItems.remove(item->text(1));
+                const auto registryPath = item->text(1);
+                const auto targetState = item->checkState(0);
+                autoSelectedMissing.remove(registryPath);
+                pathRuleSelectedItems.remove(registryPath);
+
+                if (QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier) &&
+                    !lastToggledRegistryPath.isEmpty() && lastToggledRegistryPath != registryPath)
+                {
+                    int anchorRow = -1;
+                    const int currentRow = ui->nodesTreeWidget->indexOfTopLevelItem(item);
+                    for (int i = 0; i < ui->nodesTreeWidget->topLevelItemCount(); ++i)
+                    {
+                        if (ui->nodesTreeWidget->topLevelItem(i)->text(1) == lastToggledRegistryPath)
+                        {
+                            anchorRow = i;
+                            break;
+                        }
+                    }
+                    if (anchorRow >= 0 && currentRow >= 0 && anchorRow != currentRow)
+                    {
+                        const int firstRow = std::min(anchorRow, currentRow);
+                        const int lastRow = std::max(anchorRow, currentRow);
+                        const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
+                        ui->nodesTreeWidget->setSortingEnabled(false);
+                        {
+                            const QSignalBlocker blocker(ui->nodesTreeWidget);
+                            for (int i = firstRow; i <= lastRow; ++i)
+                            {
+                                auto *rangeItem = ui->nodesTreeWidget->topLevelItem(i);
+                                if (!rangeItem->flags().testFlag(Qt::ItemIsUserCheckable)) continue;
+                                rangeItem->setCheckState(0, targetState);
+                                const auto rangePath = rangeItem->text(1);
+                                autoSelectedMissing.remove(rangePath);
+                                pathRuleSelectedItems.remove(rangePath);
+                            }
+                        }
+                        ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
+                    }
+                }
+
+                lastToggledRegistryPath = registryPath;
                 updateSelection();
             }
         });
@@ -415,8 +463,10 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             scanSnapshot.reset();
             scanResult.reset();
             autoSelectedMissing.clear();
+            lastToggledRegistryPath.clear();
             ui->nodesTreeWidget->clear();
             ui->diagnosticsTextEdit->clear();
+            ui->summaryLabel->setTextFormat(Qt::PlainText);
             ui->summaryLabel->setText(tr("Results invalidated. Rescan before removing anything."));
             updateSelection();
         };
@@ -540,6 +590,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
         autoSelectedMissing.clear();
         pathRuleSelectedItems.clear();
+        lastToggledRegistryPath.clear();
         updateSelection();
     });
 
@@ -557,6 +608,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->nodesTreeWidget->setSortingEnabled(sortingEnabled);
         autoSelectedMissing.clear();
         pathRuleSelectedItems.clear();
+        lastToggledRegistryPath.clear();
         updateSelection();
     });
 
@@ -746,6 +798,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         scanSnapshot.reset();
         autoSelectedMissing.clear();
         pathRuleSelectedItems.clear();
+        lastToggledRegistryPath.clear();
         updateSelection();
         ui->diagnosticsTextEdit->clear();
         try
@@ -812,14 +865,45 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             for (const auto &entry : result.diagnostics)
                 ui->diagnosticsTextEdit->appendPlainText(QString::fromStdWString(entry.location) + ": " +
                     QString::fromStdWString(entry.message));
-            ui->summaryLabel->setText(tr("BagMRU nodes: %1; filesystem paths resolved: %2; Shell names: %3; numeric Bags: %4; diagnostics: %5.")
-                .arg(result.nodes.size()).arg(resolvedPaths).arg(shellNames).arg(result.bagCount).arg(result.diagnostics.size()));
+            constexpr std::uint64_t defaultBagMruSize = 5000;
+            const std::uint64_t bagLimit = result.bagMruSize.has_value()
+                ? static_cast<std::uint64_t>(*result.bagMruSize)
+                : defaultBagMruSize;
+            const QString limitText = result.bagMruSize.has_value()
+                ? QString::number(*result.bagMruSize)
+                : tr("%1 (default)").arg(defaultBagMruSize);
+            QString usageText = QStringLiteral("%1 / %2").arg(result.bagCount).arg(limitText);
+            if (bagLimit > 0)
+            {
+                const auto bagCount = static_cast<std::uint64_t>(result.bagCount);
+                const double percent = static_cast<double>(bagCount) * 100.0 / static_cast<double>(bagLimit);
+                usageText += QStringLiteral(" (%1%)").arg(QString::number(percent, 'f', 1));
+                if (bagCount * 10 > bagLimit * 9)
+                    usageText = QStringLiteral("<span style=\"color:#d32f2f; font-weight:bold;\">%1</span>").arg(usageText.toHtmlEscaped());
+                else if (bagCount * 10 > bagLimit * 8)
+                    usageText = QStringLiteral("<span style=\"color:#c79100; font-weight:bold;\">%1</span>").arg(usageText.toHtmlEscaped());
+                else
+                    usageText = usageText.toHtmlEscaped();
+            }
+            else
+            {
+                usageText = usageText.toHtmlEscaped();
+            }
+            QString summaryText = tr("BagMRU nodes: %1; filesystem paths resolved: %2; Shell names: %3; numeric Bags: %4; diagnostics: %5.")
+                .arg(result.nodes.size()).arg(resolvedPaths).arg(shellNames).arg(usageText).arg(result.diagnostics.size());
             if (!scanSnapshot)
             {
-                ui->summaryLabel->setText(ui->summaryLabel->text() + tr(" Removal unavailable; rescan required."));
+                summaryText += tr(" Removal unavailable; rescan required.");
+                ui->summaryLabel->setTextFormat(Qt::RichText);
+                ui->summaryLabel->setText(summaryText);
                 QMessageBox::warning(this, tr("Rescan required"),
                     tr("The registry snapshot changed during scanning or the scan reported diagnostics. "
                        "These results cannot be used for removal. Rescan before removing anything."));
+            }
+            else
+            {
+                ui->summaryLabel->setTextFormat(Qt::RichText);
+                ui->summaryLabel->setText(summaryText);
             }
         }
         catch (const std::exception &error)
@@ -827,6 +911,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             scanResult.reset();
             scanSnapshot.reset();
             ui->nodesTreeWidget->clear();
+            ui->summaryLabel->setTextFormat(Qt::PlainText);
             ui->summaryLabel->setText(tr("Scan failed; no results are available. Rescan is required."));
             QMessageBox::critical(this, tr("Scan failed"),
                 tr("%1\n\nRescan before removing anything.").arg(QString::fromLocal8Bit(error.what())));
@@ -836,6 +921,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             scanResult.reset();
             scanSnapshot.reset();
             ui->nodesTreeWidget->clear();
+            ui->summaryLabel->setTextFormat(Qt::PlainText);
             ui->summaryLabel->setText(tr("Scan failed; no results are available. Rescan is required."));
             QMessageBox::critical(this, tr("Scan failed"), tr("An unknown error occurred. Rescan is required."));
         }

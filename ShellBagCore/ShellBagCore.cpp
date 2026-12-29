@@ -1255,6 +1255,16 @@ namespace ShellBagCore
 			throw std::system_error(static_cast<int>(HRESULT_CODE(desktopStatus)), std::system_category(),
 				"SHGetSpecialFolderLocation");
 		Pidl desktopPidl(desktop);
+		std::wstring shellRoot(shellPath);
+		if (!shellRoot.empty() && shellRoot.back() == L'\\') shellRoot.pop_back();
+		Key shellKey(shellRoot);
+		if (const auto bagMruSize = readValue(shellKey.get(), L"BagMRU Size"))
+		{
+			if (bagMruSize->type == REG_DWORD && bagMruSize->data.size() == 4)
+				result.bagMruSize = dword(bagMruSize->data.data());
+			else
+				diagnostic(result, L"Shell\\BagMRU Size", L"Invalid BagMRU Size type or length");
+		}
 		Key bags(std::wstring(shellPath) + L"Bags");
 		std::set<std::uint32_t> bagSlots;
 		for (const auto& name : names(bags.get(), false))
