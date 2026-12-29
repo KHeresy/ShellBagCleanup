@@ -1,5 +1,7 @@
 # Changelog
 
+[English](CHANGELOG.en.md) | 繁體中文
+
 本專案所有重要變更都會記錄在這個檔案。
 
 格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本遵循[語意化版本](https://semver.org/lang/zh-TW/)。
@@ -29,4 +31,3 @@
 ### Added
 
 - 初始版本：掃描目前使用者的 ShellBag 登錄資料，支援依不存在資料夾自動選取、絕對路徑的刪除與排除規則、刪除前預覽、交易式刪除與提交後驗證，以及選擇性的 `.reg` 備份匯出。
-- 

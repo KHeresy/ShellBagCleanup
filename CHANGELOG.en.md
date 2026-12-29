@@ -1,0 +1,34 @@
+# Changelog
+
+English | [繁體中文](CHANGELOG.md)
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.1.2] - 2026-12-28
+
+### Added
+
+- Added an application icon (for both the executable and window).
+- Added Traditional Chinese (`zh_TW`) UI localization, automatically loading both application and Qt built-in dialog translations based on the system locale at startup.
+- Added progress dialogs for registry scanning, removing selected entries, and checking missing folders, running operations on a background thread to keep the UI responsive (determinate progress bar for missing-folder checks; busy indicator for scanning and removal).
+
+### Changed
+
+- Changed the `NodeSlot` column in the scan results table to sort numerically, placing entries without a `NodeSlot` after numeric values.
+
+## [0.1.1] - 2026-12-19
+
+### Changed
+
+- When removing a slot, the corresponding byte in `BagMRU\NodeSlots` is now cleared (preserving array length) to mirror Explorer's `EmptyNodeSlot` behavior so Shell may reuse that capacity later. This behavior is derived from ReactOS and may not match every Windows version exactly.
+- Post-commit verification now checks that the `NodeSlots` bytes of removed slots are actually cleared; verification fails if they are not.
+- Cleanup planning now refuses to apply if `BagMRU\NodeSlots` exists with a type other than `REG_BINARY`.
+
+## [0.1.0] - 2026-12-15
+
+### Added
+
+- Initial release: scan current user ShellBag registry entries, auto-select missing folders, configure absolute-path removal and exclusion rules, preview before removal, apply transactional removal with post-commit verification, and export optional `.reg` backups.
+

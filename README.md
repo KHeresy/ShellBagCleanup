@@ -1,5 +1,7 @@
 # ShellBagCleanup
 
+[English](README.en.md) | 繁體中文
+
 > **警告：** 本程式仍在開發中，針對登錄（registry）的操作不保證正確，也可能存在其他問題。
 
 版本號會顯示於主視窗標題與 About 視窗。變更歷史請參閱 [CHANGELOG.md](CHANGELOG.md)。
