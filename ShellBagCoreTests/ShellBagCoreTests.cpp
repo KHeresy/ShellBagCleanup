@@ -738,9 +738,72 @@ namespace
 		changed = original;
 		changed.keys.at(L"Bags\\6\\Shell").values.at(L"Mode").data[0] ^= 1;
 		rejectsRebase("changed target Bags", changed);
+
+		{
+			const auto skippedAll = rebaseRemovalPlanSkippingChanged(plan, changed);
+			if (skippedAll.plan.has_value() || skippedAll.skippedNodes.size() != 2)
+			{
+				std::cerr << "FAIL: skip-changed should skip descendant and ancestor when slot changed\n";
+				++failures;
+			}
+			const auto multiPlan = planSelectedRemoval(original, {L"BagMRU\\0", L"BagMRU\\0\\3", L"BagMRU\\1"});
+			auto oneChanged = original;
+			oneChanged.keys.at(L"Bags\\6\\Shell").values.at(L"Mode").data[0] ^= 1;
+			const auto skippedPartial = rebaseRemovalPlanSkippingChanged(multiPlan, oneChanged);
+			if (!skippedPartial.plan.has_value() ||
+				skippedPartial.plan->removedNodePaths != std::vector<std::wstring>{L"BagMRU\\1"} ||
+				skippedPartial.skippedNodes.size() != 2)
+			{
+				std::cerr << "FAIL: skip-changed should keep untouched selected sibling\n";
+				++failures;
+			}
+		}
 		changed = original;
 		changed.keys.at(L"BagMRU\\1").values.at(L"NodeSlot").data[0] = 6;
 		rejectsRebase("new reference to target slot", changed);
+
+		{
+			auto withOrphan = original;
+			withOrphan.keys.at(L"Bags").children.insert(L"9");
+			withOrphan.keys.emplace(L"Bags\\9", RegistryKeySnapshot{{L"Shell"}, {}});
+			withOrphan.keys.emplace(L"Bags\\9\\Shell", RegistryKeySnapshot{{}, {{L"Mode", {REG_BINARY, {42}}}}});
+			withOrphan.keys.at(L"BagMRU").values.at(L"NodeSlots").data = {9, 8, 7, 6, 5, 4, 3, 2, 1};
+			const auto orphanPlan = planOrphanedBagRemoval(withOrphan, {9});
+			if (orphanPlan.after.keys.contains(L"Bags\\9") ||
+				orphanPlan.after.keys.contains(L"Bags\\9\\Shell") ||
+				orphanPlan.after.keys.at(L"Bags").children.contains(L"9") ||
+				orphanPlan.after.keys.at(L"BagMRU").values.at(L"NodeSlots").data[8] != 0 ||
+				!removalResultMatches(orphanPlan, orphanPlan.after))
+			{
+				std::cerr << "FAIL: orphaned bag removal plan did not remove Bags\\9 or clear NodeSlots[8]\n";
+				++failures;
+			}
+			auto orphanUnrelated = withOrphan;
+			orphanUnrelated.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data = {99};
+			const auto orphanRebased = rebaseRemovalPlan(orphanPlan, orphanUnrelated);
+			if (orphanRebased.after.keys.at(L"Bags\\7\\Shell").values.at(L"Mode").data != std::vector<std::uint8_t>{99} ||
+				!removalResultMatches(orphanRebased, orphanRebased.after))
+			{
+				std::cerr << "FAIL: orphaned bag rebase did not preserve unrelated changes\n";
+				++failures;
+			}
+			try
+			{
+				(void)planOrphanedBagRemoval(withOrphan, {6});
+				std::cerr << "FAIL: planOrphanedBagRemoval accepted referenced slot 6\n";
+				++failures;
+			}
+			catch (const std::exception&) {}
+			auto newlyReferenced = withOrphan;
+			newlyReferenced.keys.at(L"BagMRU\\1").values.at(L"NodeSlot").data[0] = 9;
+			try
+			{
+				(void)rebaseRemovalPlan(orphanPlan, newlyReferenced);
+				std::cerr << "FAIL: orphaned bag rebase accepted newly referenced slot 9\n";
+				++failures;
+			}
+			catch (const std::exception&) {}
+		}
 
 		const auto rejects = [&](const char* name, RegistrySnapshot invalid,
 			const std::vector<std::wstring>& paths)
@@ -785,7 +848,15 @@ namespace
 		rejects("missing referenced Bags slot", malformed, {L"BagMRU\\2"});
 		malformed = original;
 		malformed.keys.at(L"BagMRU\\2").values.erase(L"NodeSlot");
-		rejects("unreferenced Bags slot", malformed, {L"BagMRU\\2"});
+		{
+			const auto orphanAllowedPlan = planSelectedRemoval(malformed, {L"BagMRU\\2"});
+			if (!orphanAllowedPlan.removedBagSlots.empty() ||
+				!orphanAllowedPlan.after.keys.contains(L"Bags\\7"))
+			{
+				std::cerr << "FAIL: planSelectedRemoval should leave unreferenced Bags\\7 untouched\n";
+				++failures;
+			}
+		}
 	}
 
 	void checkProbe(const char* name, const std::wstring& path, ShellBagCore::FolderProbeStatus expected)

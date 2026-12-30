@@ -165,9 +165,10 @@ namespace ShellBagCore
 			return false;
 		}
 
-		void diagnostic(ScanResult& result, const std::wstring& location, const std::wstring& message)
+		void diagnostic(ScanResult& result, const std::wstring& location, const std::wstring& message,
+			Diagnostic::Severity severity = Diagnostic::Severity::Error)
 		{
-			result.diagnostics.push_back({location, message});
+			result.diagnostics.push_back({location, message, severity});
 		}
 
 		struct PendingNode
@@ -523,11 +524,6 @@ namespace ShellBagCore
 			for (const auto& [slot, references] : validated.slotReferences)
 				if (!validated.bagSlots.contains(slot))
 					throw std::invalid_argument("NodeSlot references a missing Bags key");
-			if (validated.bagSlots.size() != validated.slotReferences.size())
-				throw std::invalid_argument("Bags contains an unreferenced slot");
-			for (const auto slot : validated.bagSlots)
-				if (!validated.slotReferences.contains(slot))
-					throw std::invalid_argument("Bags contains an unreferenced slot");
 			return validated;
 		}
 	}
@@ -600,6 +596,44 @@ namespace ShellBagCore
 			plan.removedBagSlots.push_back(slot);
 			// Mirror Explorer's EmptyNodeSlot: free the slot's byte but keep the
 			// array length so the shell can reuse the capacity.
+			if (nodeSlots != bagmru.values.end() && slot != 0 &&
+				nodeSlots->second.data.size() >= slot)
+				nodeSlots->second.data[slot - 1] = 0;
+		}
+		return plan;
+	}
+
+	RemovalPlan planOrphanedBagRemoval(const RegistrySnapshot& snapshot,
+		const std::vector<std::uint32_t>& orphanedSlots)
+	{
+		const auto validated = validateRemovalSnapshot(snapshot);
+		if (orphanedSlots.empty()) throw std::invalid_argument("At least one orphaned bag slot must be specified");
+		std::set<std::uint32_t> requested;
+		const auto& bagsChildren = snapshot.keys.at(L"Bags").children;
+		for (const auto slot : orphanedSlots)
+		{
+			if (!requested.insert(slot).second)
+				throw std::invalid_argument("Duplicate orphaned bag slot");
+			if (!bagsChildren.contains(std::to_wstring(slot)))
+				throw std::invalid_argument("Orphaned bag slot does not exist in snapshot");
+			if (validated.slotReferences.contains(slot))
+				throw std::invalid_argument("Bag slot is still referenced by a BagMRU node");
+		}
+
+		RemovalPlan plan{snapshot, snapshot, {}, {}};
+		auto& bagmru = plan.after.keys.at(L"BagMRU");
+		const auto nodeSlots = bagmru.values.find(L"NodeSlots");
+		for (const auto slot : requested)
+		{
+			const auto slotName = std::to_wstring(slot);
+			const auto slotPath = L"Bags\\" + slotName;
+			for (auto it = plan.after.keys.begin(); it != plan.after.keys.end();)
+			{
+				if (isPathWithin(it->first, slotPath)) it = plan.after.keys.erase(it);
+				else ++it;
+			}
+			plan.after.keys.at(L"Bags").children.erase(slotName);
+			plan.removedBagSlots.push_back(slot);
 			if (nodeSlots != bagmru.values.end() && slot != 0 &&
 				nodeSlots->second.data.size() >= slot)
 				nodeSlots->second.data[slot - 1] = 0;
@@ -691,14 +725,17 @@ namespace ShellBagCore
 
 		void validatePlan(const RemovalPlan& plan)
 		{
-			const auto verified = planSelectedRemoval(plan.before, plan.removedNodePaths);
+			const auto verified = plan.removedNodePaths.empty() && !plan.removedBagSlots.empty()
+				? planOrphanedBagRemoval(plan.before, plan.removedBagSlots)
+				: planSelectedRemoval(plan.before, plan.removedNodePaths);
 			if (verified.after != plan.after || verified.removedNodePaths != plan.removedNodePaths ||
 				verified.removedBagSlots != plan.removedBagSlots)
 				throw std::invalid_argument("Removal plan contents do not match its selection");
 		}
 
-		void applyTransactionalPlan(const std::wstring& rootPath, const RemovalPlan& plan,
-			bool failBeforeCommit, const std::function<void()>& beforeCommit)
+		std::optional<RemovalPlan> applyTransactionalPlan(const std::wstring& rootPath, const RemovalPlan& plan,
+			bool failBeforeCommit, const std::function<void()>& beforeCommit,
+			bool skipChanged = false, std::vector<SkippedNode>* extraSkipped = nullptr)
 		{
 			SyntheticTransaction transaction;
 			try
@@ -728,15 +765,31 @@ namespace ShellBagCore
 					for (const auto& child : state.children) pending.push_back(path + L"\\" + child);
 					current.keys.emplace(path, std::move(snapshotKey));
 				}
-				const auto rebased = rebaseRemovalPlan(plan, current);
-				for (const auto& path : plan.removedNodePaths)
+				RemovalPlan rebased;
+				if (skipChanged)
 				{
-					const auto [parent, child] = splitRegistryPath(path);
-					if (std::find(plan.removedNodePaths.begin(), plan.removedNodePaths.end(), parent) != plan.removedNodePaths.end()) continue;
-					const auto& oldValues = plan.before.keys.at(parent).values;
-					const auto& newValues = current.keys.at(parent).values;
-					if (oldValues.at(L"MRUListEx") != newValues.at(L"MRUListEx"))
-						throw std::runtime_error("A selected node's parent index changed after backup");
+					const auto skipResult = rebaseRemovalPlanSkippingChanged(plan, current);
+					if (extraSkipped)
+						extraSkipped->insert(extraSkipped->end(), skipResult.skippedNodes.begin(), skipResult.skippedNodes.end());
+					if (!skipResult.plan.has_value())
+					{
+						transaction.rollback();
+						return std::nullopt;
+					}
+					rebased = *skipResult.plan;
+				}
+				else
+				{
+					rebased = rebaseRemovalPlan(plan, current);
+					for (const auto& path : plan.removedNodePaths)
+					{
+						const auto [parent, child] = splitRegistryPath(path);
+						if (std::find(plan.removedNodePaths.begin(), plan.removedNodePaths.end(), parent) != plan.removedNodePaths.end()) continue;
+						const auto& oldValues = plan.before.keys.at(parent).values;
+						const auto& newValues = current.keys.at(parent).values;
+						if (oldValues.at(L"MRUListEx") != newValues.at(L"MRUListEx"))
+							throw std::runtime_error("A selected node's parent index changed after backup");
+					}
 				}
 
 				constexpr wchar_t guard[] = L"__ShellBagCleanupTransactionGuard";
@@ -789,6 +842,7 @@ namespace ShellBagCore
 				if (beforeCommit) beforeCommit();
 				if (failBeforeCommit) throw std::runtime_error("Injected failure before synthetic commit");
 				transaction.commit();
+				return rebased;
 			}
 			catch (...)
 			{
@@ -841,10 +895,159 @@ namespace ShellBagCore
 			for (const auto& [path, key] : plan.before.keys)
 				if (isPathWithin(path, slotPath)) requireSameKey(path);
 		}
+		if (plan.removedNodePaths.empty() && !plan.removedBagSlots.empty())
+			return planOrphanedBagRemoval(current, plan.removedBagSlots);
 		const auto rebased = planSelectedRemoval(current, plan.removedNodePaths);
 		if (rebased.removedBagSlots != plan.removedBagSlots)
 			throw std::runtime_error("The selected nodes' Bags slot references changed since the scan");
 		return rebased;
+	}
+
+	SkipChangedRebaseResult rebaseRemovalPlanSkippingChanged(const RemovalPlan& plan,
+		const RegistrySnapshot& current)
+	{
+		validatePlan(plan);
+		std::map<std::wstring, std::wstring> skipped;
+		const std::set<std::wstring> originalSelected(plan.removedNodePaths.begin(), plan.removedNodePaths.end());
+		const std::set<std::uint32_t> originalSlots(plan.removedBagSlots.begin(), plan.removedBagSlots.end());
+
+		const auto skipWithAncestors = [&](const std::wstring& startPath, const std::wstring& reason) {
+			skipped.try_emplace(startPath, reason);
+			for (auto path = startPath; path != L"BagMRU";)
+			{
+				const auto [parent, child] = splitRegistryPath(path);
+				if (parent == L"BagMRU") break;
+				if (originalSelected.contains(parent))
+					skipped.try_emplace(parent, L"A descendant was skipped due to changes since the scan");
+				path = parent;
+			}
+		};
+
+		const auto keyChanged = [&](const std::wstring& path) {
+			const auto oldKey = plan.before.keys.find(path);
+			const auto newKey = current.keys.find(path);
+			return oldKey == plan.before.keys.end() || newKey == current.keys.end() || oldKey->second != newKey->second;
+		};
+
+		for (const auto& selected : plan.removedNodePaths)
+		{
+			if (keyChanged(selected))
+			{
+				skipWithAncestors(selected, L"Node changed or disappeared since the scan");
+				continue;
+			}
+			for (auto path = selected; path != L"BagMRU";)
+			{
+				const auto [parent, child] = splitRegistryPath(path);
+				const auto oldParent = plan.before.keys.find(parent);
+				const auto newParent = current.keys.find(parent);
+				if (oldParent == plan.before.keys.end() || newParent == current.keys.end())
+				{
+					skipWithAncestors(selected, L"Ancestor changed or disappeared since the scan");
+					break;
+				}
+				const auto oldValue = oldParent->second.values.find(child);
+				const auto newValue = newParent->second.values.find(child);
+				if (oldValue == oldParent->second.values.end() || newValue == newParent->second.values.end() ||
+					oldValue->second != newValue->second || !newParent->second.children.contains(child))
+				{
+					skipWithAncestors(selected, L"Ancestor identity changed since the scan");
+					break;
+				}
+				path = parent;
+			}
+		}
+
+		std::set<std::uint32_t> changedSlots;
+		for (const auto slot : plan.removedBagSlots)
+		{
+			const auto slotPath = L"Bags\\" + std::to_wstring(slot);
+			for (const auto& [path, key] : plan.before.keys)
+			{
+				if (isPathWithin(path, slotPath) && keyChanged(path))
+				{
+					changedSlots.insert(slot);
+					break;
+				}
+			}
+		}
+		if (!changedSlots.empty())
+		{
+			for (const auto& selected : plan.removedNodePaths)
+			{
+				if (skipped.contains(selected)) continue;
+				const auto& values = plan.before.keys.at(selected).values;
+				const auto slotValue = values.find(L"NodeSlot");
+				if (slotValue != values.end() && slotValue->second.type == REG_DWORD && slotValue->second.data.size() == 4)
+				{
+					const auto slot = dword(slotValue->second.data.data());
+					if (changedSlots.contains(slot))
+						skipWithAncestors(selected, L"Associated Bags slot changed or disappeared since the scan");
+				}
+			}
+		}
+
+		while (true)
+		{
+			std::vector<std::wstring> remaining;
+			std::set<std::wstring> remainingSet;
+			for (const auto& selected : plan.removedNodePaths)
+			{
+				if (!skipped.contains(selected))
+				{
+					remaining.push_back(selected);
+					remainingSet.insert(selected);
+				}
+			}
+
+			if (remaining.empty())
+			{
+				std::vector<SkippedNode> skippedList;
+				skippedList.reserve(skipped.size());
+				for (const auto& [path, reason] : skipped)
+					skippedList.push_back({path, reason});
+				return {std::nullopt, std::move(skippedList)};
+			}
+
+			bool pruned = false;
+			for (const auto& selected : remaining)
+			{
+				for (const auto& [path, key] : current.keys)
+				{
+					if (path != selected && isPathWithin(path, selected) && !remainingSet.contains(path))
+					{
+						skipWithAncestors(selected, L"A new descendant appeared since the scan");
+						pruned = true;
+						break;
+					}
+				}
+			}
+			if (pruned) continue;
+
+			const auto rebased = planSelectedRemoval(current, remaining);
+			for (const auto slot : rebased.removedBagSlots)
+			{
+				if (originalSlots.contains(slot)) continue;
+				for (const auto& selected : remaining)
+				{
+					const auto& values = current.keys.at(selected).values;
+					const auto slotValue = values.find(L"NodeSlot");
+					if (slotValue != values.end() && slotValue->second.type == REG_DWORD &&
+						slotValue->second.data.size() == 4 && dword(slotValue->second.data.data()) == slot)
+					{
+						skipWithAncestors(selected, L"Slot reference changed since the scan");
+						pruned = true;
+					}
+				}
+			}
+			if (pruned) continue;
+
+			std::vector<SkippedNode> skippedList;
+			skippedList.reserve(skipped.size());
+			for (const auto& [path, reason] : skipped)
+				skippedList.push_back({path, reason});
+			return {rebased, std::move(skippedList)};
+		}
 	}
 
 	bool removalResultMatches(const RemovalPlan& plan, const RegistrySnapshot& current)
@@ -1255,6 +1458,16 @@ namespace ShellBagCore
 			throw std::system_error(static_cast<int>(HRESULT_CODE(desktopStatus)), std::system_category(),
 				"SHGetSpecialFolderLocation");
 		Pidl desktopPidl(desktop);
+		std::wstring shellRoot(shellPath);
+		if (!shellRoot.empty() && shellRoot.back() == L'\\') shellRoot.pop_back();
+		Key shellKey(shellRoot);
+		if (const auto bagMruSize = readValue(shellKey.get(), L"BagMRU Size"))
+		{
+			if (bagMruSize->type == REG_DWORD && bagMruSize->data.size() == 4)
+				result.bagMruSize = dword(bagMruSize->data.data());
+			else
+				diagnostic(result, L"Shell\\BagMRU Size", L"Invalid BagMRU Size type or length");
+		}
 		Key bags(std::wstring(shellPath) + L"Bags");
 		std::set<std::uint32_t> bagSlots;
 		for (const auto& name : names(bags.get(), false))
@@ -1394,7 +1607,11 @@ namespace ShellBagCore
 		}
 		for (const auto id : bagSlots)
 			if (!slots.contains(id))
-				diagnostic(result, L"Bags\\" + std::to_wstring(id), L"Bag has no matching NodeSlot");
+			{
+				result.orphanedBagSlots.push_back(id);
+				diagnostic(result, L"Bags\\" + std::to_wstring(id), L"Bag has no matching NodeSlot",
+					Diagnostic::Severity::Warning);
+			}
 		return result;
 	}
 
@@ -1432,20 +1649,37 @@ namespace ShellBagCore
 		return snapshot;
 	}
 
-	void applyCurrentUserRemoval(const RemovalPlan& plan)
+	ApplyRemovalResult applyCurrentUserRemoval(const RemovalPlan& plan, bool skipChanged)
 	{
-		(void)rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
-		const auto currentPlan = rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
+		RemovalPlan currentPlan;
+		std::vector<SkippedNode> skippedNodes;
+		if (skipChanged)
+		{
+			const auto rebased = rebaseRemovalPlanSkippingChanged(plan, captureCurrentUserSnapshot());
+			if (!rebased.plan.has_value())
+				return {{}, {}, rebased.skippedNodes};
+			currentPlan = *rebased.plan;
+			skippedNodes = rebased.skippedNodes;
+		}
+		else
+		{
+			(void)rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
+			currentPlan = rebaseRemovalPlan(plan, captureCurrentUserSnapshot());
+		}
+
 		const std::wstring rootPath(shellPath, std::size(shellPath) - 2);
-		applyTransactionalPlan(rootPath, currentPlan, false, {});
+		const auto committedPlan = applyTransactionalPlan(rootPath, currentPlan, false, {}, skipChanged, &skippedNodes);
+		if (!committedPlan.has_value())
+			return {{}, {}, std::move(skippedNodes)};
 		try
 		{
-			if (!removalResultMatches(currentPlan, captureCurrentUserSnapshot()))
+			if (!removalResultMatches(*committedPlan, captureCurrentUserSnapshot()))
 				throw std::runtime_error("the committed registry differs from the removal plan");
 		}
 		catch (const std::exception& error)
 		{
 			throw std::runtime_error(std::string("Removal committed but post-commit verification failed: ") + error.what());
 		}
+		return {committedPlan->removedNodePaths, committedPlan->removedBagSlots, std::move(skippedNodes)};
 	}
 }

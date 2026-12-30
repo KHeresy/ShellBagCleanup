@@ -25,6 +25,7 @@ private:
     std::optional<ShellBagCore::RegistrySnapshot> scanSnapshot;
     QSet<QString> autoSelectedMissing;
     QSet<QString> pathRuleSelectedItems;
+    QString lastToggledRegistryPath;
     bool folderRulesValid = true;
     bool folderSettingsSaveFailed = false;
 };
