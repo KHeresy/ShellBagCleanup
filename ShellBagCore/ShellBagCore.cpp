@@ -165,9 +165,10 @@ namespace ShellBagCore
 			return false;
 		}
 
-		void diagnostic(ScanResult& result, const std::wstring& location, const std::wstring& message)
+		void diagnostic(ScanResult& result, const std::wstring& location, const std::wstring& message,
+			Diagnostic::Severity severity = Diagnostic::Severity::Error)
 		{
-			result.diagnostics.push_back({location, message});
+			result.diagnostics.push_back({location, message, severity});
 		}
 
 		struct PendingNode
@@ -523,11 +524,6 @@ namespace ShellBagCore
 			for (const auto& [slot, references] : validated.slotReferences)
 				if (!validated.bagSlots.contains(slot))
 					throw std::invalid_argument("NodeSlot references a missing Bags key");
-			if (validated.bagSlots.size() != validated.slotReferences.size())
-				throw std::invalid_argument("Bags contains an unreferenced slot");
-			for (const auto slot : validated.bagSlots)
-				if (!validated.slotReferences.contains(slot))
-					throw std::invalid_argument("Bags contains an unreferenced slot");
 			return validated;
 		}
 	}
@@ -600,6 +596,44 @@ namespace ShellBagCore
 			plan.removedBagSlots.push_back(slot);
 			// Mirror Explorer's EmptyNodeSlot: free the slot's byte but keep the
 			// array length so the shell can reuse the capacity.
+			if (nodeSlots != bagmru.values.end() && slot != 0 &&
+				nodeSlots->second.data.size() >= slot)
+				nodeSlots->second.data[slot - 1] = 0;
+		}
+		return plan;
+	}
+
+	RemovalPlan planOrphanedBagRemoval(const RegistrySnapshot& snapshot,
+		const std::vector<std::uint32_t>& orphanedSlots)
+	{
+		const auto validated = validateRemovalSnapshot(snapshot);
+		if (orphanedSlots.empty()) throw std::invalid_argument("At least one orphaned bag slot must be specified");
+		std::set<std::uint32_t> requested;
+		const auto& bagsChildren = snapshot.keys.at(L"Bags").children;
+		for (const auto slot : orphanedSlots)
+		{
+			if (!requested.insert(slot).second)
+				throw std::invalid_argument("Duplicate orphaned bag slot");
+			if (!bagsChildren.contains(std::to_wstring(slot)))
+				throw std::invalid_argument("Orphaned bag slot does not exist in snapshot");
+			if (validated.slotReferences.contains(slot))
+				throw std::invalid_argument("Bag slot is still referenced by a BagMRU node");
+		}
+
+		RemovalPlan plan{snapshot, snapshot, {}, {}};
+		auto& bagmru = plan.after.keys.at(L"BagMRU");
+		const auto nodeSlots = bagmru.values.find(L"NodeSlots");
+		for (const auto slot : requested)
+		{
+			const auto slotName = std::to_wstring(slot);
+			const auto slotPath = L"Bags\\" + slotName;
+			for (auto it = plan.after.keys.begin(); it != plan.after.keys.end();)
+			{
+				if (isPathWithin(it->first, slotPath)) it = plan.after.keys.erase(it);
+				else ++it;
+			}
+			plan.after.keys.at(L"Bags").children.erase(slotName);
+			plan.removedBagSlots.push_back(slot);
 			if (nodeSlots != bagmru.values.end() && slot != 0 &&
 				nodeSlots->second.data.size() >= slot)
 				nodeSlots->second.data[slot - 1] = 0;
@@ -691,7 +725,9 @@ namespace ShellBagCore
 
 		void validatePlan(const RemovalPlan& plan)
 		{
-			const auto verified = planSelectedRemoval(plan.before, plan.removedNodePaths);
+			const auto verified = plan.removedNodePaths.empty() && !plan.removedBagSlots.empty()
+				? planOrphanedBagRemoval(plan.before, plan.removedBagSlots)
+				: planSelectedRemoval(plan.before, plan.removedNodePaths);
 			if (verified.after != plan.after || verified.removedNodePaths != plan.removedNodePaths ||
 				verified.removedBagSlots != plan.removedBagSlots)
 				throw std::invalid_argument("Removal plan contents do not match its selection");
@@ -859,6 +895,8 @@ namespace ShellBagCore
 			for (const auto& [path, key] : plan.before.keys)
 				if (isPathWithin(path, slotPath)) requireSameKey(path);
 		}
+		if (plan.removedNodePaths.empty() && !plan.removedBagSlots.empty())
+			return planOrphanedBagRemoval(current, plan.removedBagSlots);
 		const auto rebased = planSelectedRemoval(current, plan.removedNodePaths);
 		if (rebased.removedBagSlots != plan.removedBagSlots)
 			throw std::runtime_error("The selected nodes' Bags slot references changed since the scan");
@@ -1569,7 +1607,11 @@ namespace ShellBagCore
 		}
 		for (const auto id : bagSlots)
 			if (!slots.contains(id))
-				diagnostic(result, L"Bags\\" + std::to_wstring(id), L"Bag has no matching NodeSlot");
+			{
+				result.orphanedBagSlots.push_back(id);
+				diagnostic(result, L"Bags\\" + std::to_wstring(id), L"Bag has no matching NodeSlot",
+					Diagnostic::Severity::Warning);
+			}
 		return result;
 	}
 

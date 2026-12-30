@@ -187,10 +187,12 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
     ui->excludedFoldersLineEdit->setText(settings.value(QStringLiteral("folderRules/excludedFolders")).toString());
     ui->foldersToRemoveLineEdit->setText(settings.value(QStringLiteral("folderRules/foldersToRemove")).toString());
 
+    ui->mainSplitter->setStretchFactor(0, 3);
+    ui->mainSplitter->setStretchFactor(1, 1);
+
     const auto updateDiagnosticsVisibility = [this]() {
         const bool hasDiagnostics = !ui->diagnosticsTextEdit->toPlainText().isEmpty();
-        ui->diagnosticsLabel->setVisible(hasDiagnostics);
-        ui->diagnosticsTextEdit->setVisible(hasDiagnostics);
+        ui->diagnosticsWidget->setVisible(hasDiagnostics);
     };
     connect(ui->diagnosticsTextEdit, &QPlainTextEdit::textChanged, this, updateDiagnosticsVisibility);
     updateDiagnosticsVisibility();
@@ -218,6 +220,8 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         ui->clearSelectionButton->setEnabled(count != 0);
         ui->previewSelectionButton->setEnabled(count != 0 && scanResult.has_value() && folderRulesValid);
         ui->removeSelectionButton->setEnabled(count != 0 && scanSnapshot.has_value() && folderRulesValid);
+        ui->cleanOrphanedBagsButton->setEnabled(scanSnapshot.has_value() && scanResult.has_value() &&
+            !scanResult->orphanedBagSlots.empty());
         ui->selectMissingButton->setEnabled(hasSelectableItems);
         ui->selectAllButton->setEnabled(hasSelectableItems);
     };
@@ -615,6 +619,89 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             reportFailure(tr("An unknown error occurred."));
         }
     });
+
+    connect(ui->cleanOrphanedBagsButton, &QPushButton::clicked, this, [this, updateSelection]() {
+        if (!scanResult || !scanSnapshot || scanResult->orphanedBagSlots.empty()) return;
+        bool applyStarted = false;
+        const auto invalidateScan = [this, updateSelection]() {
+            scanSnapshot.reset();
+            scanResult.reset();
+            autoSelectedMissing.clear();
+            pathRuleSelectedItems.clear();
+            lastToggledRegistryPath.clear();
+            ui->nodesTreeWidget->clear();
+            ui->diagnosticsTextEdit->clear();
+            ui->summaryLabel->setTextFormat(Qt::PlainText);
+            ui->summaryLabel->setText(tr("Results invalidated. Rescan before removing anything."));
+            updateSelection();
+        };
+        const auto reportFailure = [this, &applyStarted, &invalidateScan](const QString &reason) {
+            unsetCursor();
+            invalidateScan();
+            const auto outcome = applyStarted
+                ? tr("Cleanup failed or could not be verified. Registry changes may have committed. This operation does not create backups; do not assume that nothing changed.")
+                : tr("Cleanup was not started; no registry changes were made by this attempt.");
+            QMessageBox::critical(this, tr("Orphaned Bags cleanup failed; rescan required"),
+                outcome + tr("\n\n%1\n\nRescan before another operation.").arg(reason));
+        };
+        try
+        {
+            const auto plan = ShellBagCore::planOrphanedBagRemoval(*scanSnapshot, scanResult->orphanedBagSlots);
+            QStringList lines;
+            lines << tr("Orphaned Bag slots to remove: %1").arg(plan.removedBagSlots.size());
+            lines << QString() << tr("Removed Bag slots:");
+            for (const auto slot : plan.removedBagSlots) lines << tr("  Bags\\%1").arg(slot);
+            lines << QString() << tr("Registry paths affected (relative to the ShellBag roots):");
+            for (const auto &[path, key] : plan.before.keys)
+            {
+                const auto after = plan.after.keys.find(path);
+                if (after == plan.after.keys.end() || !(after->second == key))
+                    lines << tr("  %1%2").arg(QString::fromStdWString(path),
+                        after == plan.after.keys.end() ? tr(" (removed)") : tr(" (modified)"));
+            }
+
+            QDialog dialog(this);
+            dialog.setWindowTitle(tr("Confirm orphaned Bags cleanup"));
+            dialog.resize(800, 600);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *warning = new QLabel(tr("This permanently removes the listed unreferenced Bags keys and clears their NodeSlots bytes (if present). "
+                "No backup is created by this operation. Use Export backup... first if you want REG backups; both files should be kept together. "
+                "A commit may complete even if a later verification fails."), &dialog);
+            warning->setWordWrap(true);
+            layout->addWidget(warning);
+            auto *details = new QPlainTextEdit(&dialog);
+            details->setReadOnly(true);
+            details->setPlainText(lines.join(QLatin1Char('\n')));
+            layout->addWidget(details);
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+            auto *confirm = buttons->addButton(tr("Confirm cleanup"), QDialogButtonBox::AcceptRole);
+            confirm->setAutoDefault(false);
+            buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            layout->addWidget(buttons);
+            if (dialog.exec() != QDialog::Accepted) return;
+
+            runWithProgressDialog(this, tr("Cleaning orphaned Bags"),
+                tr("Removing orphaned Bag entries... Please wait."),
+                [&applyStarted, &plan]() {
+                    applyStarted = true;
+                    ShellBagCore::applyCurrentUserRemoval(plan);
+                });
+            invalidateScan();
+            QMessageBox::information(this, tr("Cleanup completed"),
+                tr("The confirmed orphaned Bags cleanup completed. No backup was created by this operation.\n\n"
+                   "Rescan before another operation."));
+        }
+        catch (const std::exception &error)
+        {
+            reportFailure(QString::fromLocal8Bit(error.what()));
+        }
+        catch (...)
+        {
+            reportFailure(tr("An unknown error occurred."));
+        }
+    });
     connect(ui->clearSelectionButton, &QPushButton::clicked, this, [this, updateSelection]() {
         const bool sortingEnabled = ui->nodesTreeWidget->isSortingEnabled();
         ui->nodesTreeWidget->setSortingEnabled(false);
@@ -854,7 +941,11 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
                 });
             scanResult = std::move(scanned);
             const auto &result = *scanResult;
-            if (before == after && result.diagnostics.empty())
+            const bool hasErrorDiagnostics = std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                [](const auto &entry) {
+                    return entry.severity == ShellBagCore::Diagnostic::Severity::Error;
+                });
+            if (before == after && !hasErrorDiagnostics)
                 scanSnapshot = std::move(before);
             std::size_t resolvedPaths = 0;
             std::size_t shellNames = 0;
@@ -902,8 +993,13 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             }
             applyFolderRules();
             for (const auto &entry : result.diagnostics)
-                ui->diagnosticsTextEdit->appendPlainText(QString::fromStdWString(entry.location) + ": " +
+            {
+                const auto prefix = entry.severity == ShellBagCore::Diagnostic::Severity::Warning
+                    ? tr("[Warning] ")
+                    : tr("[Error] ");
+                ui->diagnosticsTextEdit->appendPlainText(prefix + QString::fromStdWString(entry.location) + ": " +
                     QString::fromStdWString(entry.message));
+            }
             constexpr std::uint64_t defaultBagMruSize = 5000;
             const std::uint64_t bagLimit = result.bagMruSize.has_value()
                 ? static_cast<std::uint64_t>(*result.bagMruSize)

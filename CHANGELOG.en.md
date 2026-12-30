@@ -6,13 +6,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.1.3] - 2026-12-29
+## [0.1.3] - 2026-12-30
 
 ### Added
 
 - Added English documentation (`README.en.md` and `CHANGELOG.en.md`) with language-switcher links at the top of both Chinese and English files.
 - Display the configured `BagMRU Size` limit and current `numeric Bags` usage percentage in the scan summary (falling back to the default `5000` when unset), highlighted in yellow above 80% and red above 90%.
-- Added `Shift` multi-selection support to the scan results list (both extended row highlighting with `Shift`/`Ctrl` and range check/uncheck when Shift-clicking checkboxes).
+- Added whole-row click toggling and `Shift` multi-selection support to the scan results list (both extended row highlighting with `Shift`/`Ctrl` and range check/uncheck when Shift-clicking).
+- Added a "Skip items changed since the scan and continue with remaining safe items" option to the removal confirmation dialog, skipping changed entries (and affected ancestors) both before and inside the transaction and reporting skipped items with reasons upon completion.
+- Added a "Clean orphaned Bags..." feature to preview and transactionally remove unreferenced `Bags\<slot>` keys and clear their corresponding `NodeSlots` bytes.
+
+### Changed
+
+- Distinguished scan diagnostics by severity (`[Warning]` vs `[Error]`); orphaned `Bags\<slot>` entries (`Bag has no matching NodeSlot`) are now reported as warnings and no longer block normal removal.
+- Made the bottom diagnostics panel resizable via a vertical `QSplitter` when diagnostics are displayed.
 
 ## [0.1.2] - 2026-12-28
 

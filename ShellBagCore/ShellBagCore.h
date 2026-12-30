@@ -14,8 +14,14 @@ namespace ShellBagCore
 {
 	struct Diagnostic
 	{
+		enum class Severity
+		{
+			Warning,
+			Error
+		};
 		std::wstring location;
 		std::wstring message;
+		Severity severity = Severity::Error;
 	};
 
 	struct RegistryValueSnapshot
@@ -57,6 +63,11 @@ namespace ShellBagCore
 	// Callers must separately validate the selection's intended folder criteria.
 	RemovalPlan planSelectedRemoval(const RegistrySnapshot& snapshot,
 		const std::vector<std::wstring>& selectedPaths);
+	// Purely plans removal of unreferenced numeric Bags\<slot> keys (clearing their
+	// NodeSlots bytes when present). Rejects any slot referenced by BagMRU.
+	RemovalPlan planOrphanedBagRemoval(const RegistrySnapshot& snapshot,
+		const std::vector<std::uint32_t>& orphanedSlots);
+
 	struct SkippedNode
 	{
 		std::wstring registryPath;
@@ -75,7 +86,6 @@ namespace ShellBagCore
 		std::vector<std::uint32_t> removedBagSlots;
 		std::vector<SkippedNode> skippedNodes;
 	};
-
 	// Replans against current data while preserving selected identities and contents,
 	// and the set and contents of slots scheduled for deletion; cleared NodeSlots
 	// bytes are recomputed from current data.
@@ -117,6 +127,7 @@ namespace ShellBagCore
 		std::vector<Node> nodes;
 		std::size_t bagCount = 0;
 		std::optional<std::uint32_t> bagMruSize;
+		std::vector<std::uint32_t> orphanedBagSlots;
 		std::vector<Diagnostic> diagnostics;
 	};
 
