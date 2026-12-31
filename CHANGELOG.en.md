@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Added support for bare UNC/network host paths (such as `\\NAS` or `\\192.168.1.10`) in folder path rules ("Folders to remove" and "Excluded folders") to match all shares and subdirectories under that host.
 - Added "Edit..." buttons next to "Excluded folders" and "Folders to remove" to open a list-based path editor dialog supporting add, browse folder, inline edit, remove, move up/down (and drag-to-reorder), and A-Z sorting.
+- Added support for trailing `\*` in folder path rules (e.g., `D:\temp\*`, `\\NAS\*`) to match only subfolders without matching the parent folder itself, along with a "Subfolders only (`\*`)" toggle button in the path list editor.
 
 ## [0.1.3] - 2026-12-30
 

@@ -65,6 +65,33 @@ namespace
         return QDir::isAbsolutePath(normalized) ? normalized : QString();
     }
 
+    struct FolderPathRule
+    {
+        QString basePath;
+        bool subfoldersOnly = false;
+    };
+
+    std::optional<FolderPathRule> parseFolderPathRule(const QString &input)
+    {
+        const auto trimmed = input.trimmed();
+        if (trimmed.isEmpty()) return std::nullopt;
+        auto candidate = QDir::fromNativeSeparators(trimmed);
+        bool subfoldersOnly = false;
+        if (candidate.endsWith(QStringLiteral("/*")))
+        {
+            subfoldersOnly = true;
+            candidate.chop(1); // keep trailing '/' so "D:/*" -> "D:/" and "//NAS/*" -> "//NAS/"
+            if (candidate.size() > 3 && !candidate.startsWith(QStringLiteral("//")))
+                candidate.chop(1);
+        }
+        if (candidate.contains(QLatin1Char('*')))
+            return std::nullopt;
+        const auto normalized = normalizedFolderPath(candidate);
+        if (normalized.isEmpty())
+            return std::nullopt;
+        return FolderPathRule{normalized, subfoldersOnly};
+    }
+
     bool isDescendant(const QString &parent, const QString &child, QChar separator)
     {
         if (parent.isEmpty() || child.isEmpty()) return false;
@@ -253,12 +280,13 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
     const auto applyFolderRules = [this, updateSelection]() {
         QStringList invalidPaths;
         const auto parsePaths = [&invalidPaths](const QString &text) {
-            std::vector<QString> paths;
+            std::vector<FolderPathRule> paths;
             for (const auto &part : text.split(QLatin1Char(';'), Qt::SkipEmptyParts))
             {
-                const auto path = normalizedFolderPath(part.trimmed());
-                if (path.isEmpty()) invalidPaths << part.trimmed();
-                else paths.push_back(path);
+                const auto trimmed = part.trimmed();
+                const auto rule = parseFolderPathRule(trimmed);
+                if (!rule) invalidPaths << trimmed;
+                else paths.push_back(*rule);
             }
             return paths;
         };
@@ -267,7 +295,7 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         folderRulesValid = invalidPaths.isEmpty();
         if (!folderRulesValid)
         {
-            ui->folderPathRulesStatusLabel->setText(tr("Enter absolute folder paths separated by semicolons. Invalid entries prevent preview and removal."));
+            ui->folderPathRulesStatusLabel->setText(tr("Enter absolute folder paths separated by semicolons (append \\* for subfolders only). Invalid entries prevent preview and removal."));
             if (folderSettingsSaveFailed)
                 ui->folderPathRulesStatusLabel->setText(ui->folderPathRulesStatusLabel->text() + QLatin1Char('\n') +
                     tr("Could not save folder path settings."));
@@ -276,10 +304,12 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             return;
         }
 
-        const auto matchesAny = [](const QString &path, const std::vector<QString> &scopes) {
-            return std::any_of(scopes.begin(), scopes.end(), [&path](const QString &scope) {
-                return path.compare(scope, Qt::CaseInsensitive) == 0 ||
-                    isDescendant(scope, path, QLatin1Char('/'));
+        const auto matchesAny = [](const QString &path, const std::vector<FolderPathRule> &scopes) {
+            return std::any_of(scopes.begin(), scopes.end(), [&path](const FolderPathRule &scope) {
+                if (scope.subfoldersOnly)
+                    return isDescendant(scope.basePath, path, QLatin1Char('/'));
+                return path.compare(scope.basePath, Qt::CaseInsensitive) == 0 ||
+                    isDescendant(scope.basePath, path, QLatin1Char('/'));
             });
         };
         const bool hasPathRules = !excludedPaths.empty() || !removalPaths.empty();
@@ -382,12 +412,14 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         auto *addButton = new QPushButton(tr("Add"), &dialog);
         auto *browseButton = new QPushButton(tr("Browse..."), &dialog);
         auto *removeButton = new QPushButton(tr("Remove"), &dialog);
+        auto *toggleSubfoldersButton = new QPushButton(tr("Subfolders only (\\*)"), &dialog);
         auto *moveUpButton = new QPushButton(tr("Move Up"), &dialog);
         auto *moveDownButton = new QPushButton(tr("Move Down"), &dialog);
         auto *sortButton = new QPushButton(tr("Sort A-Z"), &dialog);
         toolbar->addWidget(addButton);
         toolbar->addWidget(browseButton);
         toolbar->addWidget(removeButton);
+        toolbar->addWidget(toggleSubfoldersButton);
         toolbar->addWidget(moveUpButton);
         toolbar->addWidget(moveDownButton);
         toolbar->addWidget(sortButton);
@@ -409,10 +441,11 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
         }
         layout->addWidget(listWidget);
 
-        const auto updateButtons = [listWidget, removeButton, moveUpButton, moveDownButton, sortButton]() {
+        const auto updateButtons = [listWidget, removeButton, toggleSubfoldersButton, moveUpButton, moveDownButton, sortButton]() {
             const int row = listWidget->currentRow();
             const int count = listWidget->count();
             removeButton->setEnabled(row >= 0);
+            toggleSubfoldersButton->setEnabled(row >= 0);
             moveUpButton->setEnabled(row > 0);
             moveDownButton->setEnabled(row >= 0 && row + 1 < count);
             sortButton->setEnabled(count > 1);
@@ -435,6 +468,28 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             const int row = listWidget->currentRow();
             if (row >= 0) delete listWidget->takeItem(row);
             updateButtons();
+        });
+        connect(toggleSubfoldersButton, &QPushButton::clicked, &dialog, [listWidget]() {
+            auto *item = listWidget->currentItem();
+            if (!item) return;
+            auto text = item->text().trimmed();
+            if (text.isEmpty()) return;
+            if (text.endsWith(QStringLiteral("\\*")) || text.endsWith(QStringLiteral("/*")))
+            {
+                text.chop(1);
+                const bool isDriveRoot = text.size() == 3 && text[1] == QLatin1Char(':');
+                if (!isDriveRoot && (text.endsWith(QLatin1Char('\\')) || text.endsWith(QLatin1Char('/'))))
+                    text.chop(1);
+            }
+            else if (text.endsWith(QLatin1Char('\\')) || text.endsWith(QLatin1Char('/')))
+            {
+                text += QLatin1Char('*');
+            }
+            else
+            {
+                text += QStringLiteral("\\*");
+            }
+            item->setText(text);
         });
         connect(moveUpButton, &QPushButton::clicked, &dialog, [listWidget, updateButtons]() {
             const int row = listWidget->currentRow();
