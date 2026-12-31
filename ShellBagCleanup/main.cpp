@@ -7,7 +7,7 @@
 
 namespace
 {
-    constexpr char applicationVersion[] = "0.1.3";
+    constexpr char applicationVersion[] = "0.1.4";
 
     void installTranslations(QApplication &app, QTranslator &qtTranslator, QTranslator &appTranslator)
     {

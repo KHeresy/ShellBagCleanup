@@ -14,9 +14,11 @@
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QFileDialog>
+#include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
+#include <QtWidgets/QListWidget>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
@@ -38,7 +40,28 @@ namespace
     QString normalizedFolderPath(const QString &path)
     {
         if (path.isEmpty()) return {};
-        const auto normalized = QDir::cleanPath(QDir::fromNativeSeparators(path));
+        auto normalized = QDir::cleanPath(QDir::fromNativeSeparators(path));
+        if (normalized.startsWith(QStringLiteral("//")))
+        {
+            while (normalized.size() > 2 && normalized.endsWith(QLatin1Char('/')))
+                normalized.chop(1);
+            const auto rest = normalized.mid(2);
+            if (!rest.contains(QLatin1Char('/')))
+            {
+                if (rest.isEmpty() || rest == QLatin1String(".") || rest == QLatin1String("..") ||
+                    rest == QLatin1String("?"))
+                    return {};
+                const auto isInvalidHostChar = [](QChar c) {
+                    return c.isSpace() || c == QLatin1Char('<') || c == QLatin1Char('>') ||
+                        c == QLatin1Char(':') || c == QLatin1Char('"') || c == QLatin1Char('|') ||
+                        c == QLatin1Char('?') || c == QLatin1Char('*');
+                };
+                if (std::any_of(rest.begin(), rest.end(), isInvalidHostChar))
+                    return {};
+                return normalized;
+            }
+            return QDir::isAbsolutePath(normalized) ? normalized : QString();
+        }
         return QDir::isAbsolutePath(normalized) ? normalized : QString();
     }
 
@@ -348,6 +371,125 @@ ShellBagCleanup::ShellBagCleanup(QWidget *parent)
             folderSettingsSaveFailed = settings.status() != QSettings::NoError;
             applyFolderRules();
         });
+
+    const auto editFolderPathList = [this](const QString &title, QLineEdit *lineEdit) {
+        QDialog dialog(this);
+        dialog.setWindowTitle(title);
+        dialog.resize(620, 420);
+        auto *layout = new QVBoxLayout(&dialog);
+
+        auto *toolbar = new QHBoxLayout();
+        auto *addButton = new QPushButton(tr("Add"), &dialog);
+        auto *browseButton = new QPushButton(tr("Browse..."), &dialog);
+        auto *removeButton = new QPushButton(tr("Remove"), &dialog);
+        auto *moveUpButton = new QPushButton(tr("Move Up"), &dialog);
+        auto *moveDownButton = new QPushButton(tr("Move Down"), &dialog);
+        auto *sortButton = new QPushButton(tr("Sort A-Z"), &dialog);
+        toolbar->addWidget(addButton);
+        toolbar->addWidget(browseButton);
+        toolbar->addWidget(removeButton);
+        toolbar->addWidget(moveUpButton);
+        toolbar->addWidget(moveDownButton);
+        toolbar->addWidget(sortButton);
+        toolbar->addStretch();
+        layout->addLayout(toolbar);
+
+        auto *listWidget = new QListWidget(&dialog);
+        listWidget->setDragDropMode(QAbstractItemView::InternalMove);
+        listWidget->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+        const auto appendEditableItem = [listWidget](const QString &text) {
+            auto *item = new QListWidgetItem(text, listWidget);
+            item->setFlags(item->flags() | Qt::ItemIsEditable);
+            return item;
+        };
+        for (const auto &part : lineEdit->text().split(QLatin1Char(';'), Qt::SkipEmptyParts))
+        {
+            const auto trimmed = part.trimmed();
+            if (!trimmed.isEmpty()) appendEditableItem(trimmed);
+        }
+        layout->addWidget(listWidget);
+
+        const auto updateButtons = [listWidget, removeButton, moveUpButton, moveDownButton, sortButton]() {
+            const int row = listWidget->currentRow();
+            const int count = listWidget->count();
+            removeButton->setEnabled(row >= 0);
+            moveUpButton->setEnabled(row > 0);
+            moveDownButton->setEnabled(row >= 0 && row + 1 < count);
+            sortButton->setEnabled(count > 1);
+        };
+        connect(listWidget, &QListWidget::currentRowChanged, &dialog, [updateButtons](int) { updateButtons(); });
+        connect(addButton, &QPushButton::clicked, &dialog, [listWidget, appendEditableItem, updateButtons]() {
+            auto *item = appendEditableItem(QString());
+            listWidget->setCurrentItem(item);
+            listWidget->editItem(item);
+            updateButtons();
+        });
+        connect(browseButton, &QPushButton::clicked, &dialog, [&dialog, listWidget, appendEditableItem, updateButtons]() {
+            const auto dir = QFileDialog::getExistingDirectory(&dialog, tr("Choose a folder"));
+            if (dir.isEmpty()) return;
+            auto *item = appendEditableItem(QDir::toNativeSeparators(dir));
+            listWidget->setCurrentItem(item);
+            updateButtons();
+        });
+        connect(removeButton, &QPushButton::clicked, &dialog, [listWidget, updateButtons]() {
+            const int row = listWidget->currentRow();
+            if (row >= 0) delete listWidget->takeItem(row);
+            updateButtons();
+        });
+        connect(moveUpButton, &QPushButton::clicked, &dialog, [listWidget, updateButtons]() {
+            const int row = listWidget->currentRow();
+            if (row <= 0) return;
+            auto *item = listWidget->takeItem(row);
+            listWidget->insertItem(row - 1, item);
+            listWidget->setCurrentRow(row - 1);
+            updateButtons();
+        });
+        connect(moveDownButton, &QPushButton::clicked, &dialog, [listWidget, updateButtons]() {
+            const int row = listWidget->currentRow();
+            if (row < 0 || row + 1 >= listWidget->count()) return;
+            auto *item = listWidget->takeItem(row);
+            listWidget->insertItem(row + 1, item);
+            listWidget->setCurrentRow(row + 1);
+            updateButtons();
+        });
+        connect(sortButton, &QPushButton::clicked, &dialog, [listWidget, appendEditableItem, updateButtons]() {
+            QStringList items;
+            for (int i = 0; i < listWidget->count(); ++i)
+                items.push_back(listWidget->item(i)->text());
+            std::sort(items.begin(), items.end(), [](const QString &a, const QString &b) {
+                return QString::compare(a, b, Qt::CaseInsensitive) < 0;
+            });
+            listWidget->clear();
+            for (const auto &text : items) appendEditableItem(text);
+            if (listWidget->count() > 0) listWidget->setCurrentRow(0);
+            updateButtons();
+        });
+        updateButtons();
+
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+
+        if (dialog.exec() != QDialog::Accepted) return;
+        QStringList result;
+        for (int i = 0; i < listWidget->count(); ++i)
+        {
+            for (const auto &part : listWidget->item(i)->text().split(QLatin1Char(';'), Qt::SkipEmptyParts))
+            {
+                const auto trimmed = part.trimmed();
+                if (!trimmed.isEmpty()) result.push_back(trimmed);
+            }
+        }
+        lineEdit->setText(result.join(QLatin1Char(';')));
+    };
+
+    connect(ui->editExcludedFoldersButton, &QPushButton::clicked, this, [this, editFolderPathList]() {
+        editFolderPathList(tr("Edit excluded folders"), ui->excludedFoldersLineEdit);
+    });
+    connect(ui->editFoldersToRemoveButton, &QPushButton::clicked, this, [this, editFolderPathList]() {
+        editFolderPathList(tr("Edit folders to remove"), ui->foldersToRemoveLineEdit);
+    });
 
     connect(ui->nodesTreeWidget, &QTreeWidget::itemClicked, this,
         [](QTreeWidgetItem *item, int column) {

@@ -164,11 +164,22 @@
          </widget>
         </item>
         <item row="0" column="1">
-         <widget class="QLineEdit" name="excludedFoldersLineEdit">
-          <property name="placeholderText">
-           <string>Full folder paths separated by semicolons</string>
-          </property>
-         </widget>
+         <layout class="QHBoxLayout" name="excludedFoldersInputLayout">
+          <item>
+           <widget class="QLineEdit" name="excludedFoldersLineEdit">
+            <property name="placeholderText">
+             <string>Full folder paths separated by semicolons</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="editExcludedFoldersButton">
+            <property name="text">
+             <string>Edit...</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
         </item>
         <item row="1" column="0">
          <widget class="QLabel" name="foldersToRemoveLabel">
@@ -178,11 +189,22 @@
          </widget>
         </item>
         <item row="1" column="1">
-         <widget class="QLineEdit" name="foldersToRemoveLineEdit">
-          <property name="placeholderText">
-           <string>Full folder paths separated by semicolons</string>
-          </property>
-         </widget>
+         <layout class="QHBoxLayout" name="foldersToRemoveInputLayout">
+          <item>
+           <widget class="QLineEdit" name="foldersToRemoveLineEdit">
+            <property name="placeholderText">
+             <string>Full folder paths separated by semicolons</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="editFoldersToRemoveButton">
+            <property name="text">
+             <string>Edit...</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
         </item>
        </layout>
       </item>
